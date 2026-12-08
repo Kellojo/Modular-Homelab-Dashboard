@@ -55,10 +55,12 @@
 	);
 	const gridWidth = $derived(width - (labelled ? DAY_W : 0));
 	const gridHeight = $derived(height - (labelled ? MONTH_H : 0));
+	/** The cell size the height allows; the width then shows as many recent weeks as fit. */
+	const targetCell = $derived(Math.max(MIN_CELL, Math.min(MAX_CELL, fit(gridHeight, 7))));
 	const weekCount = $derived(
 		Math.max(
 			1,
-			Math.min(MAX_WEEKS, weeksWithData, Math.floor((gridWidth + GAP) / (MIN_CELL + GAP)))
+			Math.min(MAX_WEEKS, weeksWithData, Math.floor((gridWidth + GAP) / (targetCell + GAP)))
 		)
 	);
 	const cell = $derived(
