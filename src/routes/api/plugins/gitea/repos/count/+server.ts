@@ -1,33 +1,22 @@
-import { createWidgetEndpoint } from '$lib/server/StandardWidgetDataEndpoint';
-import type { FillDataWidgetValue } from '$lib/types/DataWidgetValueTypes';
-import { ValueState } from '$lib/types/valueState';
-import GiteaClient from '../../GiteaClient';
+import { createWidgetEndpoint } from '#lib/server/endpoints';
+import { ValueState, type FillDataWidgetValue } from '#lib/types';
+import { gitea } from '../../GiteaClient';
 
-export const GET = createWidgetEndpoint(
-	'gitea/repos/count',
-	async (url: URL): Promise<FillDataWidgetValue> => {
-		const searchParams = new URLSearchParams(url.search);
-		const search = searchParams.get('search') || '';
+export const GET = createWidgetEndpoint(async (requestUrl): Promise<FillDataWidgetValue> => {
+	const search = requestUrl.searchParams.get('search') ?? '';
+	const [count, url] = await Promise.all([gitea.countRepos(search), gitea.getBaseUrl()]);
 
-		const giteaClient = new GiteaClient();
-		const repos = await giteaClient.getAllRepos({
-			search: searchParams.get('search') || ''
-		});
-
-		let text = `${repos.length} ${repos.length === 1 ? 'repository' : 'repositories'}`;
-		if (repos.length === 0) {
-			text = 'No repositories found';
-		}
-
-		return {
-			value: repos.length,
-			classification: repos.length > 0 ? ValueState.Success : ValueState.Error,
-			unit: 'Repos',
-			displayValue: text,
-			min: 0,
-			max: repos.length,
-			url: (await giteaClient.getGiteaUrl()) || '',
-			tooltip: `Total repositories found${search ? ` for "${search}"` : ''}`
-		};
-	}
-);
+	return {
+		value: count,
+		classification: count > 0 ? ValueState.Success : ValueState.Error,
+		unit: 'Repos',
+		displayValue:
+			count === 0
+				? 'No repositories found'
+				: `${count} ${count === 1 ? 'repository' : 'repositories'}`,
+		min: 0,
+		max: count,
+		url: url ?? undefined,
+		tooltip: `${count} repositories found${search ? ` for "${search}"` : ''}`
+	};
+});

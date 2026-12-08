@@ -1,87 +1,48 @@
-import getConfig from '$lib/server/Config';
-import { env } from '$env/dynamic/private';
+import { bearerAuth, PluginClient } from '#lib/server/plugin-client';
 
-export default class GiteaClient {
-	constructor() {}
+class GiteaClient extends PluginClient {
+	/** For endpoints that work without a token. */
+	private readonly anonymous = new PluginClient('gitea', 'Gitea');
 
-	async getGiteaUrl(): Promise<string | null> {
-		const config = await getConfig();
-		return config.plugins.gitea?.url || null;
-	}
-
-	async getApiUrl(path: string): Promise<string> {
-		const baseUrl = await this.getGiteaUrl();
-
-		if (!baseUrl) throw new Error('Gitea URL is not configured');
-		const url = new URL(path, baseUrl);
-		return url.toString();
+	constructor() {
+		super('gitea', 'Gitea', bearerAuth('GITEA_TOKEN', 'token'));
 	}
 
 	async getVersion(): Promise<string> {
-		const response = await fetch(await this.getApiUrl('/api/v1/version'));
-		const data = await response.json();
-
-		return data.version;
+		return (await this.anonymous.json<{ version: string }>('/api/v1/version')).version;
 	}
 
 	async getAllRunners(): Promise<GiteaRunner[]> {
-		const apiUrl = await this.getApiUrl('/api/v1/admin/actions/runners');
-		const response = await this.authenticatedFetch(apiUrl);
-		const data: GiteaRunnersResponse = await response.json();
-		return data.runners;
+		return (await this.json<{ runners: GiteaRunner[] }>('/api/v1/admin/actions/runners')).runners;
 	}
 
-	async getAllRepos(filters: { search: string }): Promise<Repository[]> {
-		const apiUrl = await this.getApiUrl('/api/v1/repos/search');
-		const url = new URL(apiUrl);
-		if (filters.search) {
-			url.searchParams.append('q', filters.search);
-		}
-
-		const response = await this.authenticatedFetch(url.toString());
-		const data: RepositorySearchResponse = await response.json();
-		return data.data;
-	}
-
-	async getUserHeatmap(username: string): Promise<{ [key: string]: number }> {
-		const apiUrl = await this.getApiUrl(`/api/v1/users/${username}/heatmap`);
-		const response = await this.authenticatedFetch(apiUrl);
-		const data: HeatMapResponse = await response.json();
-
-		const groupedByDay: { [key: string]: number } = {};
-		data.forEach((entry) => {
-			const date = new Date(entry.timestamp * 1000);
-			const dayKey = date.toISOString().split('T')[0];
-			groupedByDay[dayKey] = (groupedByDay[dayKey] || 0) + entry.contributions;
+	/** Number of repositories matching `search` (all repositories when empty). */
+	async countRepos(search: string): Promise<number> {
+		const response = await this.fetch('/api/v1/repos/search', {
+			params: { q: search || undefined }
 		});
-
-		return groupedByDay;
+		const { data } = (await response.json()) as { data: unknown[] };
+		// The result is paginated, the header holds the total across all pages.
+		const total = Number(response.headers.get('x-total-count'));
+		return Number.isFinite(total) && total > 0 ? total : data.length;
 	}
 
-	async authenticatedFetch(url: string, options: RequestInit = {}): Promise<Response> {
-		const token = env.GITEA_TOKEN;
-		if (!token) throw new Error('GITEA_TOKEN is not set');
+	/** Contributions per UTC day (`YYYY-MM-DD`). */
+	async getUserHeatmap(username: string): Promise<Record<string, number>> {
+		const entries = await this.json<{ timestamp: number; contributions: number }[]>(
+			`/api/v1/users/${encodeURIComponent(username)}/heatmap`
+		);
 
-		const headers = new Headers(options.headers);
-		headers.set('Authorization', `token ${token}`);
-
-		const response = await fetch(url, {
-			...options,
-			headers
-		});
-
-		if (response.status === 401) {
-			throw new Error('Unauthorized: Invalid GITEA_TOKEN');
+		const byDay: Record<string, number> = {};
+		for (const { timestamp, contributions } of entries) {
+			const day = new Date(timestamp * 1000).toISOString().slice(0, 10);
+			byDay[day] = (byDay[day] ?? 0) + contributions;
 		}
-
-		return response;
+		return byDay;
 	}
 }
 
-interface GiteaRunnersResponse {
-	total_count: number;
-	runners: GiteaRunner[];
-}
+export const gitea = new GiteaClient();
 
 export interface GiteaRunner {
 	id: number;
@@ -89,36 +50,5 @@ export interface GiteaRunner {
 	status: string;
 	busy: boolean;
 	ephemeral: boolean;
-	labels: GiteaRunnerLabel[];
+	labels: { id: number; name: string; type: string }[];
 }
-
-export interface GiteaRunnerLabel {
-	id: number;
-	name: string;
-	type: string;
-}
-
-export interface Repository {
-	id: number;
-	owner: object;
-	name: string;
-	full_name: string;
-	description: string;
-	private: boolean;
-	fork: boolean;
-	template: boolean;
-	mirror: boolean;
-	size: number;
-	html_url: string;
-}
-
-export interface RepositorySearchResponse {
-	ok: boolean;
-	data: Repository[];
-}
-
-export interface HeatMapResponse
-	extends Array<{
-		timestamp: number;
-		contributions: number;
-	}> {}

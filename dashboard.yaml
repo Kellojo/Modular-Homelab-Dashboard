@@ -1,56 +1,78 @@
+# Example configuration showing every widget type.
+# Docs: https://kellojo.github.io/Modular-Homelab-Dashboard/
+
+config:
+  refreshCron: '*/5 * * * *'
+  historyLength: 120
+  showClock: true
+  # background:
+  #   url: ./background.jpg
+  #   blur: 0.5rem
+  #   brightness: 0.4
+
 plugins:
   uptimekuma:
     url: http://192.168.178.100:3000
   airtrail:
     url: https://your-airtrail-instance.example
+  # Public monitors only; set STATTY_API_KEY (scope status:read) to include private ones.
+  statty:
+    url: http://localhost:3000
 
 widgets:
   - type: title
-    title: System Plugin
-
-  - type: datawidget
-    subtype: statushistory
-    title: CPU
-    datasource: system
-    datapoint: cpu.load
+    title: System
 
   - type: datawidget
     subtype: line
-    title: CPU
-    datasource: system
-    datapoint: cpu.load
-
-  - type: datawidget
-    subtype: fill
-    title: CPU
+    title: CPU Load
+    iconify: lucide:cpu
     datasource: system
     datapoint: cpu.load
     width: 2
 
   - type: datawidget
     subtype: fill
-    title: CPU
+    title: CPU Speed
     datasource: system
     datapoint: cpu.currentSpeed
 
   - type: datawidget
     subtype: fill
-    title: CPU
+    title: CPU Temp
     datasource: system
     datapoint: cpu.temperature
 
   - type: datawidget
-    subtype: fill
+    subtype: progressbar
     title: RAM
+    iconify: lucide:memory-stick
     datasource: system
     datapoint: memory
     width: 2
 
   - type: datawidget
-    subtype: fill
+    subtype: progressbar
     title: Disk
+    iconify: lucide:hard-drive
     datasource: system
     datapoint: disk
+    width: 2
+
+  - type: datawidget
+    subtype: bar
+    title: CPU History
+    datasource: system
+    datapoint: cpu.load
+    width: 2
+    minValue: 0
+    maxValue: 100
+
+  - type: datawidget
+    subtype: statushistory
+    title: CPU Status
+    datasource: system
+    datapoint: cpu.load
     width: 2
 
   - type: datawidget
@@ -58,21 +80,27 @@ widgets:
     title: Traffic
     datasource: system
     datapoint: network.traffic
-    width: 1
 
   - type: datawidget
     subtype: text
-    title: Up
+    title: Uploaded
     datasource: system
     datapoint: network.totalUp
-    width: 1
 
   - type: datawidget
     subtype: text
-    title: Down
+    title: Downloaded
     datasource: system
     datapoint: network.totalDown
-    width: 1
+
+  - type: datawidget
+    subtype: list
+    title: Containers
+    iconify: logos:docker-icon
+    datasource: docker
+    datapoint: containers
+    width: 2
+    height: 2
 
   - type: title
     title: Uptime Kuma
@@ -84,27 +112,94 @@ widgets:
     datapoint: uptime
 
   - type: title
-    title: Pi-hole
+    title: Statty
+
+  - type: datawidget
+    subtype: text
+    title: Status
+    iconify: lucide:activity
+    datasource: statty
+    datapoint: status
+    width: 2
 
   - type: datawidget
     subtype: statushistory
-    title: Status
-    datasource: pihole
-    datapoint: blocked.percentage
+    title: Uptime
+    datasource: statty
+    datapoint: uptime
+
+  - type: datawidget
+    subtype: progressbar
+    title: Uptime (30d)
+    datasource: statty
+    datapoint: uptime
+    datafilters:
+      window: month
+
+  - type: datawidget
+    subtype: heatmap
+    title: Daily Uptime
+    datasource: statty
+    datapoint: uptime.daily
+    width: 2
+
+  - type: datawidget
+    subtype: list
+    title: Monitors
+    datasource: statty
+    datapoint: monitors
+    width: 2
+    height: 2
+
+  - type: datawidget
+    subtype: line
+    title: Response Time
+    datasource: statty
+    datapoint: latency
+    width: 2
 
   - type: title
-    title: AirTrail
+    title: Productivity Apps
 
-  - type: datawidget
-    subtype: fill
-    title: Flights
-    datasource: airtrail
-    datapoint: flights.count
-    width: 1
+  - type: link
+    title: Whiteboard
+    url: https://example.com
+    icon: https://cdn.jsdelivr.net/gh/walkxcode/dashboard-icons/png/excalidraw.png
 
-  - type: datawidget
-    subtype: fill
-    title: Distance
-    datasource: airtrail
-    datapoint: distance
-    width: 1
+  - type: link
+    title: Time Tracker
+    subtitle: Work Times
+    url: https://example.com
+    iconify: lucide:timer
+
+  - type: link
+    title: Paperless
+    subtitle: Documents
+    url: https://example.com
+    icon: https://cdn.jsdelivr.net/gh/walkxcode/dashboard-icons/png/paperless-ngx.png
+
+  - type: link
+    title: Image Converter
+    url: https://example.com
+    iconify: lucide:image
+
+  - type: link
+    title: HTML to Image
+    subtitle: HTML to Image conversion
+    url: https://example.com
+
+  - type: link
+    title: Password Manager
+    url: https://example.com
+    icon: https://cdn.jsdelivr.net/gh/walkxcode/dashboard-icons/png/bitwarden.png
+
+  - type: link
+    title: Jellyfin
+    subtitle: Media Server
+    url: https://example.com
+    icon: https://cdn.jsdelivr.net/gh/walkxcode/dashboard-icons/png/jellyfin.png
+
+  - type: text
+    title: Clipboard
+    subtitle: Easy copy/paste
+    iconify: lucide:clipboard

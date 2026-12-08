@@ -1,64 +1,33 @@
-import { createWidgetEndpoint } from '$lib/server/StandardWidgetDataEndpoint';
-import type { FillDataWidgetValue, ListDataWidgetValue } from '$lib/types/DataWidgetValueTypes';
-import { ValueState } from '$lib/types/valueState';
-import type { Systeminformation } from 'systeminformation';
-import DockerClient from '../DockerClient';
-import { formatFileSize, formatTimeAgo } from '$lib/common/Formatter';
+import { formatFileSize, formatTimeAgo, pluralize } from '#lib/format';
+import { createWidgetEndpoint } from '#lib/server/endpoints';
+import { ValueState, type ListDataWidgetValue } from '#lib/types';
+import { getImagesWithUsage, getTotalSize, sortItems } from '../DockerClient';
 
-export const GET = createWidgetEndpoint('docker/images', async (): Promise<ListDataWidgetValue> => {
-	const dockerClient = new DockerClient();
-	const images = await dockerClient.getImages();
+const ORDER = [ValueState.Error, ValueState.Warning, ValueState.Unknown, ValueState.Success];
 
-	const items: FillDataWidgetValue[] = [];
-
-	images.forEach((image) => {
-		const classification = getImageStateClassification(image);
-		let status = classification === ValueState.Success ? 'In use' : 'Not in use';
-
-		let imageName = 'N/A';
-		if (image.repoTags && image.repoTags.length > 0) {
-			imageName = image.repoTags.join(', ');
-		}
-
-		let tooltip = `${imageName}\n${status}\nCreated ${formatTimeAgo(new Date(image.created * 1000))}\n${formatFileSize(image.size)}`;
-
-		items.push({
-			displayValue: imageName,
+export const GET = createWidgetEndpoint(async (): Promise<ListDataWidgetValue> => {
+	const images = await getImagesWithUsage();
+	const items = images.map((image) => {
+		const name = image.repoTags?.length ? image.repoTags.join(', ') : 'N/A';
+		return {
+			displayValue: name,
 			value: 1,
-			classification: getImageStateClassification(image),
-			tooltip: tooltip,
+			classification: image.inUse ? ValueState.Success : ValueState.Unknown,
+			tooltip: [
+				name,
+				image.inUse ? 'In use' : 'Not in use',
+				`Created ${formatTimeAgo(image.created * 1000)}`,
+				formatFileSize(image.size)
+			].join('\n'),
 			unit: ''
-		});
+		};
 	});
-
-	const classificationOrder = [
-		ValueState.Error,
-		ValueState.Warning,
-		ValueState.Unknown,
-		ValueState.Success
-	];
-	items.sort((a, b) => {
-		const classAIndex = classificationOrder.indexOf(a.classification);
-		const classBIndex = classificationOrder.indexOf(b.classification);
-		if (classAIndex !== classBIndex) {
-			return classAIndex - classBIndex;
-		}
-		return a.displayValue.localeCompare(b.displayValue);
-	});
-
-	const imagesSize = await dockerClient.getOverallImageSize();
-	let displayValue = `${images.length} available, ${imagesSize}`;
-	if (images.length === 0) {
-		displayValue = 'No Images found';
-	}
 
 	return {
-		displayValue: displayValue,
-		items: items
+		displayValue: images.length
+			? `${pluralize(images.length, 'image')}, ${formatFileSize(getTotalSize(images))}`
+			: 'No images',
+		items: sortItems(items, ORDER),
+		emptyHint: 'Pulled and built images will show up here.'
 	};
 });
-
-function getImageStateClassification(image: Systeminformation.DockerImageData): ValueState {
-	if (!image.container) return ValueState.Unknown;
-	return ValueState.Success;
-}

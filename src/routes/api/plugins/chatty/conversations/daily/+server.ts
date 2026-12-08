@@ -1,37 +1,30 @@
-import { formatInteger } from '$lib/common/Formatter';
-import { createPassThroughHistoryEndpoint } from '$lib/server/PassThroughWidgetDataEndpoint';
-import type { DataWidgetResponse, FillDataWidgetValue } from '$lib/types/DataWidgetValueTypes';
-import { ValueState } from '$lib/types/valueState';
-import ChattyClient, { type ChattyDailyCount } from '../../ChattyClient';
+import { formatDate, formatInteger } from '#lib/format';
+import { createHistoryEndpoint } from '#lib/server/endpoints';
+import { ValueState, type FillDataWidgetValue } from '#lib/types';
+import { chatty } from '../../ChattyClient';
 
-export const GET = createPassThroughHistoryEndpoint(
-	'chatty/conversations/daily',
-	async (_url): Promise<DataWidgetResponse<FillDataWidgetValue>> => {
-		const chattyClient = new ChattyClient();
-		const stats = await chattyClient.getStatistics();
+export const GET = createHistoryEndpoint(async () => {
+	const [stats, url] = await Promise.all([chatty.getStatistics(), chatty.getBaseUrl()]);
+	const total = stats.conversationsDaily.reduce((sum, day) => sum + day.count, 0);
 
-		const overallConversations = stats.conversationsDaily.reduce((sum, d) => sum + d.count, 0);
-		const current = getWidgetValue(overallConversations, 'Overall');
-		current.url = (await chattyClient.getChattyUrl()) || '';
+	return {
+		current: {
+			...widgetValue(total, `Total conversations: ${formatInteger(total)}`),
+			url: url ?? undefined
+		},
+		history: stats.conversationsDaily.map(({ date, count }) => ({
+			timestamp: new Date(date),
+			value: widgetValue(count, `Conversations on ${formatDate(date)}: ${formatInteger(count)}`)
+		}))
+	};
+});
 
-		const response: DataWidgetResponse<FillDataWidgetValue> = {
-			current,
-			history: stats.conversationsDaily.map((d: ChattyDailyCount) => ({
-				timestamp: new Date(d.date),
-				value: getWidgetValue(d.count, d.date)
-			}))
-		};
-
-		return response;
-	}
-);
-
-function getWidgetValue(count: number, day: string): FillDataWidgetValue {
+function widgetValue(count: number, tooltip: string): FillDataWidgetValue {
 	return {
 		displayValue: `${formatInteger(count)} conversations`,
 		value: count,
 		classification: count > 0 ? ValueState.Success : ValueState.Unknown,
 		unit: '',
-		tooltip: `Conversations on ${new Date(day).toLocaleDateString()}: ${formatInteger(count)}`
+		tooltip
 	};
 }

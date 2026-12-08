@@ -1,4 +1,4 @@
-import { formatInteger } from '$lib/common/Formatter';
+import { formatInteger } from '#lib/format';
 import type { AirtrailFlight } from './AirtrailClient';
 
 export interface YearBreakdown {
@@ -6,21 +6,26 @@ export interface YearBreakdown {
 	overall: number;
 }
 
-export function aggregateForCurrentYear(flights: AirtrailFlight[]): YearBreakdown {
-	const now = new Date();
-	const year = now.getFullYear();
+/** Sums `valueOf` (default: 1 per flight) over this year's flights and over all flights. */
+export function sumByYear(
+	flights: AirtrailFlight[],
+	valueOf: (flight: AirtrailFlight) => number = () => 1
+): YearBreakdown {
+	const year = new Date().getFullYear();
 	let thisYear = 0;
 	let overall = 0;
-
 	for (const flight of flights) {
-		overall++;
-		const date = new Date(flight.date);
-		if (date.getFullYear() === year) {
-			thisYear++;
-		}
+		const value = valueOf(flight);
+		overall += value;
+		if (new Date(flight.date).getFullYear() === year) thisYear += value;
 	}
-
 	return { thisYear, overall };
+}
+
+/** AirTrail only reports the total distance, so this year's share is estimated per flight. */
+export function estimateDistanceThisYear(flights: YearBreakdown, overallKm: number): YearBreakdown {
+	const perFlight = flights.overall === 0 ? 0 : overallKm / flights.overall;
+	return { thisYear: Math.round(perFlight * flights.thisYear), overall: overallKm };
 }
 
 export function formatDuration(seconds: number): string {
@@ -29,43 +34,30 @@ export function formatDuration(seconds: number): string {
 	const hours = Math.floor((totalMinutes % (60 * 24)) / 60);
 	const minutes = totalMinutes % 60;
 
-	if (days > 0) {
-		return `${days}d ${hours}h`;
-	}
-	if (hours > 0) {
-		return `${hours}h ${minutes}m`;
-	}
+	if (days > 0) return `${days}d ${hours}h`;
+	if (hours > 0) return `${hours}h ${minutes}m`;
 	return `${minutes}m`;
 }
 
-export function formatCombined(yearly: number, overall: number, unit: string): string {
-	if (yearly === overall) {
-		return `${formatInteger(overall)} ${unit}`;
-	}
-	return `${formatInteger(yearly)} ${unit} (${formatInteger(overall)} all time)`;
-}
-
-export function formatCombinedDuration(thisYearSeconds: number, overallSeconds: number): string {
-	if (thisYearSeconds === overallSeconds) {
-		return formatDuration(overallSeconds);
-	}
-	return `${formatDuration(thisYearSeconds)} (${formatDuration(overallSeconds)} all time)`;
-}
-
-export function estimateDistanceForYear(
-	thisYearFlights: number,
-	overallFlights: number,
-	overallDistanceKm: number
-): number {
-	if (overallFlights === 0) return 0;
-	return Math.round((overallDistanceKm / overallFlights) * thisYearFlights);
+/** "12 km (340 all time)", or just "340 km" when everything happened this year. */
+export function formatCombined(
+	{ thisYear, overall }: YearBreakdown,
+	unit = '',
+	format: (value: number) => string = formatInteger
+): string {
+	const suffix = unit ? ` ${unit}` : '';
+	if (thisYear === overall) return `${format(overall)}${suffix}`;
+	return `${format(thisYear)}${suffix} (${format(overall)} all time)`;
 }
 
 export function yearPlusAllTooltip(
 	label: string,
-	yearly: number,
-	overall: number,
-	formatter: (value: number) => string
+	{ thisYear, overall }: YearBreakdown,
+	format: (value: number) => string
 ): string {
-	return `${label} this year: ${formatter(yearly)}\n${label} all time: ${formatter(overall)}`;
+	return `${label} this year: ${format(thisYear)}\n${label} all time: ${format(overall)}`;
+}
+
+export function flightUnit({ thisYear }: YearBreakdown): string {
+	return thisYear === 1 ? 'flight' : 'flights';
 }

@@ -1,35 +1,28 @@
-import { formatInteger } from '$lib/common/Formatter';
-import { createWidgetEndpoint } from '$lib/server/StandardWidgetDataEndpoint';
-import type { TextDataWidgetValue } from '$lib/types/DataWidgetValueTypes';
-import { ValueState } from '$lib/types/valueState';
-import KarakeepApiClient from '../KarakeepApiClient';
+import { pluralize } from '#lib/format';
+import { createWidgetEndpoint } from '#lib/server/endpoints';
+import { ValueState, type TextDataWidgetValue } from '#lib/types';
+import { karakeep } from '../KarakeepApiClient';
 
-export const GET = createWidgetEndpoint(
-	'karakeep/summary',
-	async (): Promise<TextDataWidgetValue> => {
-		const karakeepApiClient = new KarakeepApiClient();
+export const GET = createWidgetEndpoint(async (): Promise<TextDataWidgetValue> => {
+	const [bookmarks, lists, tags, url] = await Promise.all([
+		karakeep.getAllBookmarks(),
+		karakeep.getAllLists(),
+		karakeep.getAllTags(),
+		karakeep.getBaseUrl()
+	]);
 
-		const lists = await karakeepApiClient.getAllLists();
-		const bookmarks = await karakeepApiClient.getAllBookmarks();
-		const tags = await karakeepApiClient.getAllTags();
+	const counts: [number, string][] = [
+		[bookmarks.length, 'bookmark'],
+		[lists.length, 'list'],
+		[tags.length, 'tag']
+	];
 
-		const listsCount = lists.length;
-		const bookmarksCount = bookmarks.length;
-		const tagsCount = tags.length;
-
-		const parts = [];
-		if (bookmarksCount > 0)
-			parts.push(`${formatInteger(bookmarksCount)} bookmark${bookmarksCount !== 1 ? 's' : ''}`);
-		if (listsCount > 0)
-			parts.push(`${formatInteger(listsCount)} list${listsCount !== 1 ? 's' : ''}`);
-		if (tagsCount > 0) parts.push(`${formatInteger(tagsCount)} tag${tagsCount !== 1 ? 's' : ''}`);
-
-		const displayValue = parts.join(', ');
-
-		return {
-			classification: ValueState.Success,
-			displayValue: displayValue,
-			url: (await karakeepApiClient.getKarakeepUrl()) || ''
-		};
-	}
-);
+	return {
+		classification: ValueState.Success,
+		displayValue: counts
+			.filter(([count]) => count > 0)
+			.map(([count, singular]) => pluralize(count, singular))
+			.join(', '),
+		url: url ?? undefined
+	};
+});

@@ -1,108 +1,84 @@
 <script lang="ts">
-	import LinkWidget from '$lib/components/LinkWidget.svelte';
-	import WidgetGrid from '$lib/components/WidgetGrid.svelte';
-	import WidgetTitle from '$lib/components/WidgetTitle.svelte';
-	import FillWidget from '$lib/components/datawidgets/FillWidget.svelte';
-	import LineHistoryDataWidget from '$lib/components/datawidgets/LineHistoryDataWidget.svelte';
-	import StatusHistoryDataWidget from '$lib/components/datawidgets/StatusHistoryDataWidget.svelte';
-	import TextDataWidget from '$lib/components/datawidgets/TextDataWidget.svelte';
-	import BarHistoryDataWidget from '$lib/components/datawidgets/BarHistoryDataWidget.svelte';
-	import ProgressWidget from '$lib/components/datawidgets/ProgressWidget.svelte';
-	import type { WidgetData } from '../lib/server/Config.js';
-	import Background from '$lib/components/Background.svelte';
-	import StatusListDataWidget from '$lib/components/datawidgets/StatusListDataWidget.svelte';
-	import DashboardInfo from '$lib/components/DashboardInfo.svelte';
-	import HeatmapDataWidget from '$lib/components/datawidgets/HeatmapDataWidget.svelte';
-	import applySeasonalEvents from '$lib/common/SeasonalEvents';
 	import { onMount } from 'svelte';
-	import { monitorSessionValidity } from '$lib/common/SessionValidator.js';
-	const { data } = $props();
+	import { resolve } from '$app/paths';
+	import { applySeasonalEvents } from '#lib/client/seasonal';
+	import { monitorSessionValidity } from '#lib/client/session';
+	import Background from '#lib/components/Background.svelte';
+	import Clock from '#lib/components/Clock.svelte';
+	import DataWidget from '#lib/components/DataWidget.svelte';
+	import LinkWidget from '#lib/components/LinkWidget.svelte';
+	import Widget from '#lib/components/Widget.svelte';
+	import WidgetSection from '#lib/components/WidgetSection.svelte';
 
-	const components: Record<string, any> = {
-		title: WidgetTitle,
-		link: LinkWidget,
-		datawidget: {
-			text: TextDataWidget,
-			fill: FillWidget,
-			bar: BarHistoryDataWidget,
-			progressbar: ProgressWidget,
-			statushistory: StatusHistoryDataWidget,
-			heatmap: HeatmapDataWidget,
-			line: LineHistoryDataWidget,
-			list: StatusListDataWidget
-		}
-	};
-
-	function getComponent(widget: WidgetData): any {
-		if (widget.type === 'datawidget' && widget.subtype) {
-			const group = components['datawidget'] as Record<string, any>;
-			return group[widget.subtype] || null;
-		}
-		return components[widget.type] || null;
-	}
+	let { data } = $props();
+	const settings = $derived(data.settings);
 
 	onMount(() => {
-		if (!data.config.disableSeasonalEvents) applySeasonalEvents();
-
-		if (!data.config.disableSessionExpirationCheck) monitorSessionValidity();
+		const cleanups: (() => void)[] = [];
+		if (!settings.disableSessionExpirationCheck) cleanups.push(monitorSessionValidity());
+		if (!settings.disableSeasonalEvents) applySeasonalEvents().then((c) => cleanups.push(c));
+		return () => cleanups.forEach((cleanup) => cleanup());
 	});
 </script>
 
+<svelte:head>
+	<title>Homelab</title>
+</svelte:head>
+
 <Background
-	blur={data.config.background?.blur}
-	imagepath={data.config.background?.url}
-	brightness={data.config.background?.brightness}
+	url={settings.background?.url}
+	blur={settings.background?.blur}
+	brightness={settings.background?.brightness}
 />
-<div class="page">
-	<WidgetGrid>
-		{#each data.widgets as widget}
-			{#if getComponent(widget)}
-				{@const Comp = getComponent(widget)}
-				<Comp {...widget} />
-			{:else}
-				<p class="text-red-500">
-					Unknown widget: {widget.type}
-					{widget.subtype ? widget.subtype : ''}
-				</p>
-			{/if}
-		{/each}
-	</WidgetGrid>
-</div>
 
-<DashboardInfo />
+<main
+	class="mx-auto flex w-full max-w-336 flex-col gap-10 px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-8 sm:px-8"
+>
+	{#if settings.showClock}
+		<Clock />
+	{/if}
 
-<style>
-	.page {
-		display: flex;
-		flex-direction: column;
-		align-items: start;
+	{#each data.sections as section, i (i)}
+		<WidgetSection title={section.title}>
+			{#each section.widgets as widget, j (j)}
+				{#if widget.type === 'datawidget'}
+					<DataWidget {widget} />
+				{:else if widget.type === 'link' || widget.type === 'text'}
+					<LinkWidget {widget} />
+				{:else}
+					<Widget width={widget.width} height={widget.height} class="ring-error/40">
+						<p class="text-xs text-fit text-error">Unknown widget type "{widget.type}"</p>
+					</Widget>
+				{/if}
+			{/each}
+		</WidgetSection>
+	{:else}
+		<div class="mx-auto mt-16 max-w-sm text-center">
+			<h1 class="text-lg font-semibold">No widgets yet</h1>
+			<p class="mt-1 text-sm text-muted-foreground">
+				Add widgets to the <code class="rounded bg-track px-1 py-0.5">widgets</code> list in dashboard.yaml
+				and they'll show up here.
+			</p>
+		</div>
+	{/each}
 
-		padding: 0 2rem 2rem 2rem;
-		margin: 0 auto;
-
-		max-width: calc(8 * var(--cellSize) + 7 * var(--cellGap));
-	}
-
-	@media (max-width: 1200px) {
-		.page {
-			max-width: calc(6 * var(--cellSize) + 5 * var(--cellGap));
-		}
-	}
-	@media (max-width: 909px) {
-		.page {
-			max-width: calc(4 * var(--cellSize) + 3 * var(--cellGap));
-		}
-	}
-	@media (max-width: 624px) {
-		.page {
-			max-width: calc(3 * var(--cellSize) + 2 * var(--cellGap));
-			padding: 0 1rem 1rem 1rem;
-		}
-	}
-	@media (max-width: 488px) {
-		.page {
-			max-width: calc(2 * var(--cellSize) + 1 * var(--cellGap));
-			padding: 0 1rem 1rem 1rem;
-		}
-	}
-</style>
+	<footer
+		class="mt-auto flex items-center justify-center gap-2 pt-4 text-[0.6875rem] text-subtle-foreground/80"
+	>
+		<a
+			href={resolve('/settings')}
+			class="transition-colors hover:text-muted-foreground focus-visible:text-muted-foreground"
+		>
+			Settings
+		</a>
+		<span aria-hidden="true">·</span>
+		<a
+			href="https://github.com/Kellojo/Modular-Homelab-Dashboard"
+			target="_blank"
+			rel="noopener noreferrer"
+			class="transition-colors hover:text-muted-foreground"
+		>
+			Modular Homelab Dashboard v{__VERSION__}
+		</a>
+	</footer>
+</main>

@@ -1,13 +1,19 @@
 {
 	"name": "modular-homelab-dashboard",
 	"private": true,
-	"version": "1.1.15",
+	"version": "2.0.0",
 	"type": "module",
+	"imports": {
+		"#lib/*": "./src/lib/*"
+	},
 	"homepage": "https://github.com/Kellojo/Modular-Homelab-Dashboard",
 	"author": {
 		"name": "Kellojo"
 	},
 	"license": "MIT",
+	"engines": {
+		"node": ">=22.17"
+	},
 	"scripts": {
 		"dev": "vite dev",
 		"build": "vite build",
@@ -16,34 +22,43 @@
 		"prepare": "svelte-kit sync || echo ''",
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
 		"check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
+		"test": "vitest run",
+		"test:watch": "vitest",
 		"format": "prettier --write .",
-		"lint": "prettier --check ."
+		"lint": "prettier --check . && eslint ."
 	},
 	"devDependencies": {
-		"@iconify/svelte": "^5.0.2",
-		"@sveltejs/adapter-node": "^5.4.0",
-		"@sveltejs/kit": "^2.53.4",
-		"@sveltejs/vite-plugin-svelte": "^6.2.0",
-		"@types/d3": "^7.4.3",
-		"@types/node": "^24.7.1",
-		"@types/signale": "^1.4.7",
-		"prettier": "^3.6.2",
-		"prettier-plugin-svelte": "^3.4.0",
-		"svelte": "^5.53.6",
-		"svelte-check": "^4.3.2",
-		"typescript": "^5.9.2",
-		"vite": "^7.3.2"
+		"@eslint/js": "^10.0.1",
+		"@fontsource-variable/inter": "^5.3.0",
+		"@iconify/svelte": "^5.2.5",
+		"@sveltejs/adapter-node": "^6.0.7",
+		"@sveltejs/kit": "^3.5.2",
+		"@sveltejs/vite-plugin-svelte": "^7.3.3",
+		"@tailwindcss/vite": "^4.3.5",
+		"@types/node": "^24.19.4",
+		"clsx": "^2.1.1",
+		"eslint": "^10.14.0",
+		"eslint-config-prettier": "^10.1.8",
+		"eslint-plugin-svelte": "^3.24.1",
+		"globals": "^17.14.0",
+		"let-it-go": "^3.0.0",
+		"prettier": "^3.10.2",
+		"prettier-plugin-svelte": "^4.2.0",
+		"prettier-plugin-tailwindcss": "^0.8.1",
+		"svelte": "^5.60.2",
+		"svelte-check": "^4.7.9",
+		"tailwind-merge": "^3.7.0",
+		"tailwindcss": "^4.3.5",
+		"typescript": "^6.0.3",
+		"typescript-eslint": "^8.72.2",
+		"vite": "^8.4.2",
+		"vitest": "^4.1.12"
 	},
 	"dependencies": {
-		"@types/node-cron": "^3.0.11",
-		"d3": "^7.9.0",
-		"filesize": "^11.0.13",
-		"let-it-go": "^1.1.0",
-		"moment": "^2.30.1",
-		"node-cron": "^4.2.1",
-		"signale": "^1.4.0",
-		"systeminformation": "^5.31.1",
-		"yaml": "^2.8.3"
+		"filesize": "^11.0.35",
+		"node-cron": "^4.6.0",
+		"systeminformation": "^5.33.32",
+		"yaml": "^2.9.1"
 	},
 	"overrides": {
 		"cookie": "^1.1.1"

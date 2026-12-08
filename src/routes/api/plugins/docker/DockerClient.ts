@@ -1,41 +1,36 @@
 import * as si from 'systeminformation';
-import { formatFileSize } from '$lib/common/Formatter';
+import { ValueState, type FillDataWidgetValue } from '#lib/types';
 
-export default class DockerClient {
-	public async getContainerCount(): Promise<number> {
-		const containers = await si.dockerContainers(true);
-		return containers.length;
-	}
+export type DockerContainer = si.Systeminformation.DockerContainerData;
+export type DockerImage = si.Systeminformation.DockerImageData & { inUse: boolean };
 
-	public async getContainers(): Promise<si.Systeminformation.DockerContainerData[]> {
-		const containers = await si.dockerContainers(true);
-		return containers;
-	}
-
-	public async getImageCount(): Promise<number> {
-		const images = await si.dockerImages(true);
-		return images.length;
-	}
-
-	public async getImages(): Promise<si.Systeminformation.DockerImageData[]> {
-		const [images, containers] = await Promise.all([si.dockerImages(true), this.getContainers()]);
-
-		images.forEach((image) => {
-			image.container = containers.find((container) => container.imageID === image.id)?.id || '';
-		});
-
-		return images;
-	}
-
-	public async getOverallImageSize(): Promise<string> {
-		const images = await this.getImages();
-		const overallSize = images.reduce((total, image) => total + (image.size || 0), 0);
-		return formatFileSize(overallSize);
-	}
+export function getContainers(): Promise<DockerContainer[]> {
+	return si.dockerContainers(true);
 }
 
-export enum DockerContainerState {
-	Running = 'running',
-	Exited = 'exited',
-	Created = 'created'
+export function getImages(): Promise<si.Systeminformation.DockerImageData[]> {
+	return si.dockerImages(true);
+}
+
+/** All images, flagged with whether any container (running or not) uses them. */
+export async function getImagesWithUsage(): Promise<DockerImage[]> {
+	const [images, containers] = await Promise.all([getImages(), getContainers()]);
+	const usedImageIds = new Set(containers.map((container) => container.imageID));
+	return images.map((image) => ({ ...image, inUse: usedImageIds.has(image.id) }));
+}
+
+export function getTotalSize(images: si.Systeminformation.DockerImageData[]): number {
+	return images.reduce((total, image) => total + (image.size || 0), 0);
+}
+
+/** Sorts list items by classification (in the given order), then by name. */
+export function sortItems(
+	items: FillDataWidgetValue[],
+	order: ValueState[]
+): FillDataWidgetValue[] {
+	return items.sort(
+		(a, b) =>
+			order.indexOf(a.classification) - order.indexOf(b.classification) ||
+			a.displayValue.localeCompare(b.displayValue)
+	);
 }

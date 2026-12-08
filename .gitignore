@@ -10,6 +10,9 @@ build
 .DS_Store
 Thumbs.db
 
+# Saved settings (SQLite)
+/data
+
 # Env
 .env
 .env.*

@@ -1,21 +1,17 @@
-import { createWidgetEndpoint } from '$lib/server/StandardWidgetDataEndpoint';
-import type { TextDataWidgetValue } from '$lib/types/DataWidgetValueTypes';
-import { ValueState } from '$lib/types/valueState';
-import HomeAssistantApiClient from '../HomeAssistantApiClient';
+import { createWidgetEndpoint } from '#lib/server/endpoints';
+import { ValueState, type TextDataWidgetValue } from '#lib/types';
+import { homeAssistant } from '../HomeAssistantApiClient';
 
-export const GET = createWidgetEndpoint(
-	'homeassistant/summary',
-	async (): Promise<TextDataWidgetValue> => {
-		const client = new HomeAssistantApiClient();
-		const summary = await client.getSummary();
-		const url = await client.getHomeAssistantUrl();
+export const GET = createWidgetEndpoint(async (): Promise<TextDataWidgetValue> => {
+	const [states, devices, url] = await Promise.all([
+		homeAssistant.getAllStates(),
+		homeAssistant.getAllDevices(),
+		homeAssistant.getBaseUrl()
+	]);
 
-		const displayValue = `${summary.total_devices} Devices, ${summary.total_entities} Entities`;
-
-		return {
-			displayValue: displayValue,
-			classification: ValueState.Success,
-			url: url || ''
-		};
-	}
-);
+	return {
+		displayValue: `${devices.length} Devices, ${states.length} Entities`,
+		classification: ValueState.Success,
+		url: url ?? undefined
+	};
+});

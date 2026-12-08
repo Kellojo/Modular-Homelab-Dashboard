@@ -1,67 +1,52 @@
-import { formatTimeAgo } from '$lib/common/Formatter';
-import { createWidgetEndpoint } from '$lib/server/StandardWidgetDataEndpoint';
-import type { FillDataWidgetValue, ListDataWidgetValue } from '$lib/types/DataWidgetValueTypes';
-import { ValueState } from '$lib/types/valueState';
-import DockerClient, { DockerContainerState } from '../DockerClient';
+import { formatTimeAgo } from '#lib/format';
+import { createWidgetEndpoint } from '#lib/server/endpoints';
+import { ValueState, type ListDataWidgetValue } from '#lib/types';
+import { getContainers, sortItems, type DockerContainer } from '../DockerClient';
 
-export const GET = createWidgetEndpoint(
-	'docker/containers',
-	async (): Promise<ListDataWidgetValue> => {
-		const dockerClient = new DockerClient();
-		const containers = await dockerClient.getContainers();
+const ORDER = [ValueState.Error, ValueState.Warning, ValueState.Success, ValueState.Unknown];
 
-		const items: FillDataWidgetValue[] = [];
+export const GET = createWidgetEndpoint(async (): Promise<ListDataWidgetValue> => {
+	const containers = await getContainers();
+	const items = containers.map((container) => ({
+		displayValue: container.name,
+		value: 1,
+		classification: classify(container.state),
+		tooltip: [describeState(container), `Image: ${container.image}`].filter(Boolean).join('\n'),
+		unit: ''
+	}));
 
-		containers.forEach((container) => {
-			let tooltip = '';
-			if (container.state === DockerContainerState.Running) {
-				tooltip = `Container started ${formatTimeAgo(new Date(container.startedAt))}`;
-			} else if (container.state === DockerContainerState.Exited) {
-				tooltip = `Container exited ${formatTimeAgo(new Date(container.finishedAt))}`;
-			} else if (container.state === DockerContainerState.Created) {
-				tooltip = `Container created ${formatTimeAgo(new Date(container.createdAt))}`;
-			}
+	return {
+		displayValue: summarize(containers),
+		items: sortItems(items, ORDER),
+		emptyHint: 'Containers on this Docker host will show up here.'
+	};
+});
 
-			tooltip += `\nImage: ${container.image}`;
-			items.push({
-				displayValue: container.name,
-				value: 1,
-				classification: getContainerStateClassification(container.state),
-				tooltip: tooltip,
-				unit: ''
-			});
-		});
+/** "1 stopped, 7 running": problems first, like the list below it. */
+function summarize(containers: DockerContainer[]): string {
+	if (!containers.length) return 'No containers';
+	const count = (states: string[]) => containers.filter((c) => states.includes(c.state)).length;
+	const running = count(['running']);
+	const stopped = count(['exited', 'created', 'dead']);
+	const other = containers.length - running - stopped;
+	return [
+		stopped && `${stopped} stopped`,
+		other && `${other} other`,
+		running && `${running} running`
+	]
+		.filter(Boolean)
+		.join(', ');
+}
 
-		const classificationOrder = [
-			ValueState.Error,
-			ValueState.Warning,
-			ValueState.Success,
-			ValueState.Unknown
-		];
-		items.sort((a, b) => {
-			const classAIndex = classificationOrder.indexOf(a.classification);
-			const classBIndex = classificationOrder.indexOf(b.classification);
-			if (classAIndex !== classBIndex) {
-				return classAIndex - classBIndex;
-			}
-			return a.displayValue.localeCompare(b.displayValue);
-		});
-
-		let displayValue = `${containers.length} available`;
-		if (containers.length === 0) {
-			displayValue = 'No Containers found';
-		}
-
-		return {
-			displayValue: displayValue,
-			items: items
-		};
-	}
-);
-
-function getContainerStateClassification(state: string): ValueState {
-	if (state === DockerContainerState.Running) return ValueState.Success;
-	if (state === DockerContainerState.Exited) return ValueState.Warning;
-	if (state === DockerContainerState.Created) return ValueState.Warning;
+function classify(state: string): ValueState {
+	if (state === 'running') return ValueState.Success;
+	if (state === 'exited' || state === 'created') return ValueState.Warning;
 	return ValueState.Unknown;
+}
+
+function describeState({ state, startedAt, finishedAt, createdAt }: DockerContainer): string {
+	if (state === 'running') return `Started ${formatTimeAgo(startedAt)}`;
+	if (state === 'exited') return `Exited ${formatTimeAgo(finishedAt)}`;
+	if (state === 'created') return `Created ${formatTimeAgo(createdAt)}`;
+	return '';
 }

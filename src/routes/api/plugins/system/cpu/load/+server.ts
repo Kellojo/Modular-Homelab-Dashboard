@@ -1,23 +1,18 @@
-import { getValueStateLIB } from '../../../../../../lib/types/valueState';
 import * as si from 'systeminformation';
-import { createWidgetEndpoint } from '$lib/server/StandardWidgetDataEndpoint';
-import type { FillDataWidgetValue } from '$lib/types/DataWidgetValueTypes';
-import { CpuLoadGradient } from '$lib/types/Gradient';
+import { createWidgetEndpoint } from '#lib/server/endpoints';
+import { CpuLoadGradient, getValueStateLIB, type FillDataWidgetValue } from '#lib/types';
 
-export const GET = createWidgetEndpoint(
-	'system/cpu/load',
-	async (): Promise<FillDataWidgetValue> => {
-		const cpuLoad = await si.currentLoad();
-		const displayValue = cpuLoad.currentLoad.toFixed(1);
-		return {
-			value: cpuLoad.currentLoad,
-			classification: getValueStateLIB(cpuLoad.currentLoad, { warning: 50, error: 80 }),
-			displayValue: `${displayValue}%`,
-			unit: '%',
-			min: 0,
-			max: 100,
-			tooltip: `${new Date().toLocaleString()}: ${displayValue}%`,
-			gradient: CpuLoadGradient
-		};
-	}
-);
+export const GET = createWidgetEndpoint(async (): Promise<FillDataWidgetValue> => {
+	const { currentLoad } = await si.currentLoad();
+	const displayValue = `${currentLoad.toFixed(1)}%`;
+	return {
+		value: currentLoad,
+		classification: getValueStateLIB(currentLoad, { warning: 50, error: 80 }),
+		displayValue,
+		unit: '%',
+		min: 0,
+		max: 100,
+		tooltip: `CPU load: ${displayValue}`,
+		gradient: CpuLoadGradient
+	};
+});

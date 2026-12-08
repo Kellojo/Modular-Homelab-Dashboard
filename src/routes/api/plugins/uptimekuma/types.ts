@@ -1,36 +1,12 @@
-export interface UptimeKumaPageResponse {
-	config: StatusPageConfig;
+import type { PluginConfig } from '#lib/types';
 
-	publicGroupList: Array<PublicMonitorGroup>;
-}
-
-interface StatusPageConfig {
-	title: string;
-	description: string;
-	slug: string;
-}
-interface PublicMonitorGroup {
-	id: number;
-	name: string;
-	weight: number;
-	monitors: Array<PublicMonitor>;
-}
-interface PublicMonitor {
-	id: number;
-	name: string;
-	sendUrl: number;
-	type: string;
+export interface UptimeKumaConfig extends PluginConfig {
+	/** Slug of the status page whose monitors are averaged, defaults to `default`. */
+	statusPage?: string;
 }
 
 export interface UptimeKumaHeartbeatResponse {
-	heartbeatList: Map<number, Array<HeartbeatEntry>>;
-	uptimeList: { [key: string]: number };
-}
-
-interface HeartbeatEntry {
-	id: number;
-	msg: string;
-	ping: number;
-	timestamp: number;
-	status: number;
+	heartbeatList: Record<string, unknown[]>;
+	/** Uptime (0-1) per `<monitorId>_<hours>` key. */
+	uptimeList: Record<string, number>;
 }

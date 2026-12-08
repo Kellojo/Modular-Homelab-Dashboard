@@ -1,85 +1,31 @@
-import getConfig from '$lib/server/Config';
-import { env } from '$env/dynamic/private';
+import { PluginClient } from '#lib/server/plugin-client';
+import { requireSecret } from '#lib/server/secrets';
 
-export default class N8nClient {
-	constructor() {}
-
-	async getN8nUrl(): Promise<string | null> {
-		const config = await getConfig();
-		return config.plugins.n8n?.url || null;
+class N8nClient extends PluginClient {
+	constructor() {
+		super('n8n', 'n8n', () => ({ 'X-N8N-API-KEY': requireSecret('N8N_API_KEY') }));
 	}
 
-	async getApiUrl(path: string): Promise<string> {
-		const baseUrl = await this.getN8nUrl();
-
-		if (!baseUrl) throw new Error('N8N URL is not configured');
-		const url = new URL(path, baseUrl);
-		return url.toString();
-	}
-
-	async getAllExecutions(since?: Date): Promise<N8nExecution[]> {
+	/** Executions started since the given date, newest first. */
+	async getExecutionsSince(since: Date): Promise<N8nExecution[]> {
 		const executions: N8nExecution[] = [];
-		let nextCursor: string | null = null;
-		let shouldContinue = true;
-
+		let cursor: string | undefined;
 		do {
-			let apiUrl = await this.getApiUrl('api/v1/executions');
-			if (nextCursor) {
-				apiUrl += `?cursor=${nextCursor}`;
-			}
-
-			const response = await this.authenticatedFetch(apiUrl);
-			const data = await response.json();
-
-			if (since) {
-				const filteredExecutions: N8nExecution[] = [];
-
-				for (const execution of data.data) {
-					const executionDate = new Date(execution.startedAt);
-
-					if (executionDate >= since) {
-						filteredExecutions.push(execution);
-					} else {
-						shouldContinue = false;
-						break;
-					}
-				}
-
-				executions.push(...filteredExecutions);
-			} else {
-				executions.push(...data.data);
-			}
-
-			nextCursor = data.nextCursor && shouldContinue ? data.nextCursor : null;
-		} while (nextCursor);
-
+			const page = await this.json<{ data: N8nExecution[]; nextCursor: string | null }>(
+				'api/v1/executions',
+				{ params: { cursor } }
+			);
+			const recent = page.data.filter((execution) => new Date(execution.startedAt) >= since);
+			executions.push(...recent);
+			// Pages are ordered newest first, so an older execution means we're done.
+			if (recent.length < page.data.length) break;
+			cursor = page.nextCursor ?? undefined;
+		} while (cursor);
 		return executions;
 	}
-
-	async authenticatedFetch(url: string, options: RequestInit = {}): Promise<Response> {
-		const apiKey = env.N8N_API_KEY;
-		if (!apiKey) throw new Error('N8N_API_KEY is not set');
-
-		const headers = new Headers(options.headers);
-		headers.set('X-N8N-API-KEY', apiKey);
-
-		const response = await fetch(url, {
-			...options,
-			headers
-		});
-
-		if (response.status === 401) {
-			throw new Error('Unauthorized: Invalid N8N_API_KEY');
-		}
-
-		return response;
-	}
 }
 
-export interface N8nListResponse<T> {
-	data: T[];
-	nextCursor: string | null;
-}
+export const n8n = new N8nClient();
 
 export interface N8nExecution {
 	id: string;
@@ -94,10 +40,4 @@ export interface N8nExecution {
 	waitTill: string | null;
 }
 
-export enum N8nExecutionStatus {
-	Success = 'success',
-	Error = 'error',
-	Running = 'running',
-	Waiting = 'waiting',
-	Canceled = 'canceled'
-}
+export type N8nExecutionStatus = 'success' | 'error' | 'running' | 'waiting' | 'canceled';

@@ -1,17 +1,22 @@
-FROM node:25-alpine AS builder
+FROM node:24-alpine AS builder
 WORKDIR /app
 COPY package*.json ./
 RUN npm ci
 COPY . .
-RUN npm run build
-RUN npm prune --production
+RUN npm run build && npm prune --omit=dev
 
-FROM node:25-alpine
+FROM node:24-alpine
 WORKDIR /app
+ENV NODE_ENV=production
+# Settings saved on the /settings page (SQLite); mount a volume here to keep them.
+ENV DATA_DIR=/app/data
 COPY --from=builder /app/build build/
 COPY --from=builder /app/node_modules node_modules/
-COPY dashboard.yaml .
-COPY package.json .
+COPY package.json dashboard.yaml ./
+RUN mkdir -p /app/data && chown node:node /app/data
+VOLUME /app/data
 EXPOSE 3000
-ENV NODE_ENV=production
-CMD [ "node", "build" ]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
+  CMD wget -qO- http://127.0.0.1:3000/api/health || exit 1
+USER node
+CMD ["node", "build"]

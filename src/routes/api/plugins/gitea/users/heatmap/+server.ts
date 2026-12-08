@@ -1,42 +1,33 @@
-import { formatInteger } from '$lib/common/Formatter';
-import { createPassThroughHistoryEndpoint } from '$lib/server/PassThroughWidgetDataEndpoint';
-import type { DataWidgetResponse, FillDataWidgetValue } from '$lib/types/DataWidgetValueTypes';
-import { ValueState } from '$lib/types/valueState';
-import GiteaClient from '../../GiteaClient';
+import { formatDate, formatInteger } from '#lib/format';
+import { createHistoryEndpoint } from '#lib/server/endpoints';
+import { ValueState, type FillDataWidgetValue } from '#lib/types';
+import { gitea } from '../../GiteaClient';
 
-export const GET = createPassThroughHistoryEndpoint('gitea/users/username/heatmap', async (url) => {
-	const username = url.searchParams.get('username');
-	if (!username) {
-		throw new Error('username parameter is required for the heatmap');
-	}
+export const GET = createHistoryEndpoint(async (requestUrl) => {
+	const username = requestUrl.searchParams.get('username');
+	if (!username) throw new Error('datafilters.username is required for the heatmap');
 
-	const giteaClient = new GiteaClient();
-	const heatmap = await giteaClient.getUserHeatmap(username);
+	const [heatmap, url] = await Promise.all([gitea.getUserHeatmap(username), gitea.getBaseUrl()]);
+	const total = Object.values(heatmap).reduce((sum, count) => sum + count, 0);
 
-	const overallContributions = Object.values(heatmap).reduce((sum, val) => sum + val, 0);
-	const current = getWidgetValue(overallContributions, 'Overall');
-	current.url = (await giteaClient.getGiteaUrl()) || '';
-
-	const response: DataWidgetResponse<FillDataWidgetValue> = {
-		current: current,
-		history: Object.entries(heatmap).map(([day, contributions]) => {
-			return {
-				timestamp: new Date(day),
-				value: getWidgetValue(contributions, day)
-			};
-		})
+	return {
+		current: {
+			...widgetValue(total, `Total contributions: ${formatInteger(total)}`),
+			url: url ?? undefined
+		},
+		history: Object.entries(heatmap).map(([day, count]) => ({
+			timestamp: new Date(day),
+			value: widgetValue(count, `Contributions on ${formatDate(day)}: ${formatInteger(count)}`)
+		}))
 	};
-
-	return response;
 });
 
-function getWidgetValue(contributions: number, day: string): FillDataWidgetValue {
-	const displayValue = `${formatInteger(contributions)} contributions`;
+function widgetValue(contributions: number, tooltip: string): FillDataWidgetValue {
 	return {
-		displayValue: displayValue,
+		displayValue: `${formatInteger(contributions)} contributions`,
 		value: contributions,
 		classification: ValueState.Success,
 		unit: '',
-		tooltip: `Contributions on ${new Date(day).toLocaleDateString()}: ${formatInteger(contributions)}`
+		tooltip
 	};
 }

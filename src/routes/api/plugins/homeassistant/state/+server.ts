@@ -1,66 +1,43 @@
-import { formatFloat, formatInteger } from '$lib/common/Formatter';
-import { createWidgetEndpoint } from '$lib/server/StandardWidgetDataEndpoint';
-import type { FillDataWidgetValue } from '$lib/types/DataWidgetValueTypes';
-import { ValueState } from '$lib/types/valueState';
-import { format } from 'path';
-import HomeAssistantApiClient, { getEntityId } from '../HomeAssistantApiClient';
+import { formatFloat } from '#lib/format';
+import { createWidgetEndpoint } from '#lib/server/endpoints';
+import { ValueState, type FillDataWidgetValue } from '#lib/types';
+import { homeAssistant } from '../HomeAssistantApiClient';
 
-export const GET = createWidgetEndpoint(
-	(url: URL) => `homeassistant/state/${getEntityId(url)}`,
-	async (url: URL): Promise<FillDataWidgetValue> => {
-		const entityId = getEntityId(url);
-		if (!entityId) {
-			throw new Error('datafilters.entity_id parameter is required for this endpoint');
-		}
+export const GET = createWidgetEndpoint(async (requestUrl): Promise<FillDataWidgetValue> => {
+	const entityId = requestUrl.searchParams.get('entity_id');
+	if (!entityId) throw new Error('datafilters.entity_id is required for this endpoint');
 
-		const homeAssistantClient = new HomeAssistantApiClient();
-		const state = await homeAssistantClient.getState(entityId);
-		const area = (await homeAssistantClient.getAreaOfEntity(entityId)) || 'N/A';
+	const [state, area, url] = await Promise.all([
+		homeAssistant.getState(entityId),
+		homeAssistant.getAreaOfEntity(entityId),
+		homeAssistant.getBaseUrl()
+	]);
 
-		const deviceClass = state.attributes?.device_class || '';
-		let unit = state.attributes?.unit_of_measurement || '';
-		let value = formatState(state.state, unit, deviceClass);
+	const unit = state.attributes.unit_of_measurement ?? '';
+	const value = formatState(state.state, unit, state.attributes.device_class ?? '');
+	const displayValue = unit ? `${value} ${unit}` : value;
 
-		if (!state) {
-			value = 'No state found';
-			unit = null;
-		}
-		let displayValue = `${value}${unit ? ` ${unit}` : ''}`;
+	return {
+		value,
+		classification: ValueState.Success,
+		unit,
+		displayValue,
+		url: url ?? undefined,
+		tooltip: [
+			displayValue,
+			`Entity: ${state.attributes.friendly_name ?? state.entity_id}`,
+			`ID: ${state.entity_id}`,
+			`Area: ${area ?? 'N/A'}`
+		].join('\n')
+	};
+});
 
-		return {
-			value: value,
-			classification: state ? ValueState.Success : ValueState.Error,
-			unit: unit,
-			displayValue: displayValue,
-			url: (await homeAssistantClient.getHomeAssistantUrl()) || '',
-			tooltip: `${displayValue}\nEntity: ${state.attributes.friendly_name}\nID: ${state.entity_id}\nArea: ${area}`
-		};
-	}
-);
+function formatState(state: string, unit: string, deviceClass: string): string {
+	if (deviceClass === 'timestamp') return new Date(state).toLocaleString();
 
-function formatState(state: string, unitOfMeasurement: string, deviceClass: string): string {
-	if (deviceClass === 'timestamp') {
-		const date = new Date(state);
-		return date.toLocaleString();
-	}
-
-	const floatVal = parseFloat(state);
-	const intVal = parseInt(state, 10);
-	switch (unitOfMeasurement) {
-		case '%':
-			if (!isNaN(floatVal)) return formatFloat(floatVal, 0);
-			break;
-
-		case '°C':
-		case '°F':
-			if (!isNaN(floatVal)) return formatFloat(floatVal, 1);
-			break;
-
-		default:
-			if (!isNaN(floatVal)) return formatFloat(floatVal);
-			if (!isNaN(intVal)) return formatInteger(intVal);
-			break;
-	}
-
-	return state;
+	const number = parseFloat(state);
+	if (isNaN(number)) return state;
+	if (unit === '%') return formatFloat(number, 0);
+	if (unit === '°C' || unit === '°F') return formatFloat(number, 1);
+	return formatFloat(number);
 }

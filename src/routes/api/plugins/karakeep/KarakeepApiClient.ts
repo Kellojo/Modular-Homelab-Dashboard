@@ -1,97 +1,58 @@
-import getConfig from '$lib/server/Config';
-import { env } from '$env/dynamic/private';
-import { fetchAllPaginatedResults } from '$lib/server/FetchUtilities';
+import { pluralize } from '#lib/format';
+import { createWidgetEndpoint } from '#lib/server/endpoints';
+import { bearerAuth, fetchAllPages, PluginClient } from '#lib/server/plugin-client';
+import { ValueState, type FillDataWidgetValue } from '#lib/types';
 
-export default class KarakeepApiClient {
-	constructor() {}
-
-	async getKarakeepUrl(): Promise<string | null> {
-		const config = await getConfig();
-		return config.plugins.karakeep?.url || null;
+class KarakeepClient extends PluginClient {
+	constructor() {
+		super('karakeep', 'Karakeep', bearerAuth('KARAKEEP_API_KEY'));
 	}
 
-	async getApiUrl(path: string): Promise<string> {
-		const baseUrl = await this.getKarakeepUrl();
-
-		if (!baseUrl) throw new Error('Karakeep URL is not configured');
-		const url = new URL(path, baseUrl);
-		return url.toString();
+	getAllBookmarks(): Promise<KarakeepBookmark[]> {
+		return fetchAllPages(async (cursor) => {
+			const page = await this.json<{ bookmarks: KarakeepBookmark[]; nextCursor: string | null }>(
+				'/api/v1/bookmarks',
+				{ params: { cursor: cursor ?? undefined } }
+			);
+			return { cursor: page.nextCursor, results: page.bookmarks };
+		});
 	}
 
-	async getAllBookmarks(): Promise<KarakeepBookmark[]> {
-		const results = await fetchAllPaginatedResults<KarakeepBookmark>(
-			async (cursor: string | number | null) => {
-				let apiUrl = await this.getApiUrl('/api/v1/bookmarks');
-				if (cursor) apiUrl += `?cursor=${cursor}`;
-
-				const response = await this.authenticatedFetch(apiUrl);
-				const data: KarakeepBookmarkResponse = await response.json();
-				return {
-					cursor: data.nextCursor,
-					results: data.bookmarks
-				};
-			}
-		);
-
-		return results;
-	}
-
-	async getAllTags(): Promise<KarakeepTag[]> {
-		const results = await fetchAllPaginatedResults<KarakeepTag>(
-			async (cursor: string | number | null) => {
-				let apiUrl = await this.getApiUrl('/api/v1/tags');
-				if (cursor) apiUrl += `?cursor=${cursor}`;
-
-				const response = await this.authenticatedFetch(apiUrl);
-				const data: KarakeepTagResponse = await response.json();
-				return {
-					cursor: data.nextCursor,
-					results: data.tags
-				};
-			}
-		);
-
-		return results;
+	getAllTags(): Promise<KarakeepTag[]> {
+		return fetchAllPages(async (cursor) => {
+			const page = await this.json<{ tags: KarakeepTag[]; nextCursor?: string | null }>(
+				'/api/v1/tags',
+				{ params: { cursor: cursor ?? undefined } }
+			);
+			return { cursor: page.nextCursor, results: page.tags };
+		});
 	}
 
 	async getAllLists(): Promise<KarakeepList[]> {
-		const apiUrl = await this.getApiUrl('/api/v1/lists');
-		const response = await this.authenticatedFetch(apiUrl);
-		const data: KarakeepListResponse = await response.json();
-		return data.lists;
-	}
-
-	async authenticatedFetch(url: string, options: RequestInit = {}): Promise<Response> {
-		const apiKey = env.KARAKEEP_API_KEY;
-		if (!apiKey) throw new Error('KARAKEEP_API_KEY is not set');
-
-		const headers = new Headers(options.headers);
-		headers.set('Authorization', `Bearer ${apiKey}`);
-
-		const response = await fetch(url, {
-			...options,
-			headers
-		});
-
-		if (response.status === 401) {
-			throw new Error('Unauthorized: Invalid KARAKEEP_API_KEY');
-		}
-
-		return response;
+		return (await this.json<{ lists: KarakeepList[] }>('/api/v1/lists')).lists;
 	}
 }
 
-export interface KarakeepBookmarkResponse {
-	bookmarks: KarakeepBookmark[];
-	nextCursor: string | null;
+export const karakeep = new KarakeepClient();
+
+/** An endpoint counting bookmarks, lists or tags. */
+export function createCountEndpoint(list: () => Promise<unknown[]>, singular: string) {
+	return createWidgetEndpoint(async (): Promise<FillDataWidgetValue> => {
+		const [items, url] = await Promise.all([list(), karakeep.getBaseUrl()]);
+		const displayValue = pluralize(items.length, singular);
+		return {
+			value: items.length,
+			classification: ValueState.Success,
+			unit: '',
+			displayValue,
+			url: url ?? undefined,
+			tooltip: displayValue
+		};
+	});
 }
 
 export interface KarakeepBookmark {
 	id: string;
-}
-
-export interface KarakeepListResponse {
-	lists: KarakeepList[];
 }
 
 export interface KarakeepList {
@@ -99,11 +60,6 @@ export interface KarakeepList {
 	name: string;
 	description: string;
 	icon: string;
-}
-
-export interface KarakeepTagResponse {
-	tags: KarakeepTag[];
-	nextCursor: string | null;
 }
 
 export interface KarakeepTag {

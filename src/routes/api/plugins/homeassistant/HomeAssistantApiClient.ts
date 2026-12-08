@@ -1,195 +1,121 @@
-import getConfig from '$lib/server/Config';
-import { env } from '$env/dynamic/private';
-import { logError } from '$lib/common/Logger';
+import { bearerAuth, PluginClient } from '#lib/server/plugin-client';
+import { requireSecret } from '#lib/server/secrets';
 
-export default class HomeAssistantApiClient {
-	constructor() {}
+const TOKEN_ENV = 'HOME_ASSISTANT_TOKEN';
+const WEBSOCKET_TIMEOUT_MS = 10_000;
 
-	async getHomeAssistantUrl(): Promise<string | null> {
-		const config = await getConfig();
-		return config.plugins.homeassistant?.url || null;
+class HomeAssistantClient extends PluginClient {
+	constructor() {
+		super('homeassistant', 'Home Assistant', bearerAuth(TOKEN_ENV));
 	}
 
-	async getApiUrl(path: string): Promise<string> {
-		const baseUrl = await this.getHomeAssistantUrl();
-
-		if (!baseUrl) throw new Error('Home Assistant URL is not configured');
-		const url = new URL(path, baseUrl);
-		return url.toString();
+	getState(entityId: string): Promise<HomeAssistantState> {
+		return this.json<HomeAssistantState>(`/api/states/${encodeURIComponent(entityId)}`);
 	}
 
-	async getState(entityId: string): Promise<HomeAssistantStateResponse> {
-		const apiUrl = await this.getApiUrl(`/api/states/${entityId}`);
-		const response = await this.authenticatedFetch(apiUrl);
-		return (await response.json()) as HomeAssistantStateResponse;
+	getAllStates(): Promise<HomeAssistantState[]> {
+		return this.json<HomeAssistantState[]>('/api/states');
 	}
 
-	async getAllDevices(): Promise<HomeAssistantDevice[]> {
-		return this.authenticatedWebSocketMessage<HomeAssistantDevice[]>('config/device_registry/list');
+	getAllDevices(): Promise<HomeAssistantDevice[]> {
+		return this.websocketCommand<HomeAssistantDevice[]>('config/device_registry/list');
 	}
 
-	async getAllStates(): Promise<HomeAssistantStateResponse[]> {
-		const apiUrl = await this.getApiUrl(`/api/states`);
-		const response = await this.authenticatedFetch(apiUrl);
-		return (await response.json()) as HomeAssistantStateResponse[];
-	}
-
-	async getSummary(): Promise<HomeAssistantSummary> {
-		const [states, allDevices] = await Promise.all([this.getAllStates(), this.getAllDevices()]);
-		const total_entities = states.length;
-		const total_devices = allDevices.length;
-
-		return {
-			total_entities,
-			total_devices
-		};
-	}
-
-	async getTemplateResult(template: string): Promise<string> {
-		const apiUrl = await this.getApiUrl(`/api/template`);
-		const response = await this.authenticatedFetch(apiUrl, {
+	async renderTemplate(template: string): Promise<string> {
+		const response = await this.fetch('/api/template', {
 			method: 'POST',
-			body: JSON.stringify({ template }),
-			headers: {
-				'Content-Type': 'application/json'
-			}
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ template })
 		});
-		const result = await response.text();
-		return result;
+		return response.text();
 	}
 
+	/** Name of the entity's area, or null when it has none. */
 	async getAreaOfEntity(entityId: string): Promise<string | null> {
-		return this.getTemplateResult(`{{ area_name('${entityId}') }}`);
+		const area = (await this.renderTemplate(`{{ area_name(${JSON.stringify(entityId)}) }}`)).trim();
+		return area && area !== 'None' ? area : null;
 	}
 
-	async authenticatedFetch(url: string, options: RequestInit = {}): Promise<Response> {
-		const token = env.HOME_ASSISTANT_TOKEN;
-		if (!token) throw new Error('HOME_ASSISTANT_TOKEN is not set');
+	/** Runs a single command over the WebSocket API (some data, like devices, isn't in REST). */
+	async websocketCommand<T>(type: string): Promise<T> {
+		const token = requireSecret(TOKEN_ENV);
+		const url = await this.url('/api/websocket');
+		url.protocol = url.protocol.replace(/^http/, 'ws');
 
-		const headers = new Headers(options.headers);
-		headers.set('Authorization', `Bearer ${token}`);
-
-		const response = await fetch(url, {
-			...options,
-			headers
-		});
-
-		if (response.status === 401) {
-			throw new Error('Unauthorized: Invalid HOME_ASSISTANT_TOKEN');
-		}
-
-		return response;
-	}
-
-	async authenticatedWebSocketMessage<T>(type: string): Promise<T> {
-		const token = env.HOME_ASSISTANT_TOKEN;
-		if (!token) throw new Error('HOME_ASSISTANT_TOKEN is not set');
-
-		return new Promise(async (resolve, reject) => {
-			let wsUrl = await this.getApiUrl('/api/websocket');
-			// Convert http(s) to ws(s)
-			wsUrl = wsUrl.replace(/^http/, 'ws');
-
-			const ws = new WebSocket(wsUrl);
-
-			ws.onopen = () => {
-				ws.send(
-					JSON.stringify({
-						type: 'auth',
-						access_token: token
-					})
-				);
+		return new Promise<T>((resolve, reject) => {
+			const ws = new WebSocket(url);
+			const finish = (error: Error | null, result?: T) => {
+				clearTimeout(timeout);
+				ws.close();
+				if (error) reject(error);
+				else resolve(result as T);
 			};
+			const timeout = setTimeout(
+				() => finish(new Error(`Home Assistant WebSocket command ${type} timed out`)),
+				WEBSOCKET_TIMEOUT_MS
+			);
 
 			ws.onmessage = (event) => {
+				let message: HomeAssistantWebSocketMessage<T>;
 				try {
-					const msg = JSON.parse(event.data) as HomeAssistantWebSocketResponse<any>;
+					message = JSON.parse(String(event.data));
+				} catch (e) {
+					return finish(new Error(`Invalid Home Assistant WebSocket message: ${e}`));
+				}
 
-					if (msg.type === 'auth_ok') {
-						ws.send(
-							JSON.stringify({
-								id: 1,
-								type: type
-							})
-						);
-					}
-
-					if (msg.id === 1 && msg.type === 'result') {
-						ws.close();
-						resolve(msg.result);
-					}
-
-					if (msg.type === 'auth_invalid') {
-						ws.close();
-						reject(new Error('Home Assistant Authentication failed: Invalid token'));
-					}
-				} catch (error) {
-					logError('Error parsing WebSocket message:' + error, 'HomeAssistantApiClient');
-					ws.close();
-					reject(new Error('Failed to parse WebSocket message: ' + error));
+				if (message.type === 'auth_required') {
+					ws.send(JSON.stringify({ type: 'auth', access_token: token }));
+				} else if (message.type === 'auth_ok') {
+					ws.send(JSON.stringify({ id: 1, type }));
+				} else if (message.type === 'auth_invalid') {
+					finish(new Error(`Home Assistant authentication failed, check ${TOKEN_ENV}`));
+				} else if (message.type === 'result' && message.id === 1) {
+					if (message.success) finish(null, message.result);
+					else finish(new Error(`Home Assistant command ${type} failed`));
 				}
 			};
-
-			ws.onerror = (error) => {
-				logError('WebSocket error:' + error, 'HomeAssistantApiClient');
-				reject(error);
-			};
-
+			ws.onerror = () => finish(new Error(`Home Assistant WebSocket connection to ${url} failed`));
 			ws.onclose = (event) => {
 				if (event.code !== 1000) {
-					logError(
-						'WebSocket closed unexpectedly:' + event.code + ' ' + event.reason,
-						'HomeAssistantApiClient'
-					);
+					finish(new Error(`Home Assistant WebSocket closed unexpectedly (${event.code})`));
 				}
 			};
 		});
 	}
 }
 
-export function getEntityId(url: URL): string {
-	return url.searchParams.get('entity_id') || '';
-}
+export const homeAssistant = new HomeAssistantClient();
 
-export interface HomeAssistantStateResponse {
+export interface HomeAssistantState {
 	entity_id: string;
 	state: string;
-	attributes: Record<string, any>;
-
+	attributes: Record<string, unknown> & {
+		friendly_name?: string;
+		unit_of_measurement?: string;
+		device_class?: string;
+	};
 	last_changed: string;
 	last_updated: string;
-
-	context: {
-		id: string;
-		user_id: string | null;
-	};
+	context: { id: string; user_id: string | null };
 }
 
-export interface HomeAssistantWebSocketResponse<T> {
-	id: number;
-	type: 'result' | string;
-	success: boolean;
-	result: T;
+interface HomeAssistantWebSocketMessage<T> {
+	id?: number;
+	type: string;
+	success?: boolean;
+	result?: T;
 }
 
 export interface HomeAssistantDevice {
 	area_id: string | null;
 	id: string;
 	labels: string[];
-
 	manufacturer: string;
 	model: string;
 	model_id: string | null;
-
 	name_by_user: string;
 	name: string;
 	primary_config_entry: string;
-
 	modified_at: number;
 	created_at: number;
-}
-
-export interface HomeAssistantSummary {
-	total_entities: number;
-	total_devices: number;
 }

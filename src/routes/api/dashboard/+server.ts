@@ -1,14 +1,13 @@
-import { json, error } from '@sveltejs/kit';
-import getConfig from '../../../lib/server/Config';
-import { logError } from '$lib/common/Logger';
+import { error, json } from '@sveltejs/kit';
+import { getConfig } from '#lib/server/config';
+import { errorMessage, logger } from '#lib/server/logger';
 
 export async function GET() {
 	try {
-		const data = await getConfig();
-		return json(data);
+		return json(await getConfig());
 	} catch (e) {
-		logError(`Error reading dashboard.yaml: ${e}`, 'CONFIG');
-		if (e instanceof Error) return error(500, e.message);
-		return error(500, 'Unknown error');
+		const message = errorMessage(e);
+		logger.error('CONFIG', `Error reading dashboard.yaml: ${message}`);
+		error(500, message);
 	}
 }

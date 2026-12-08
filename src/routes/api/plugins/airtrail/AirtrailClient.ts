@@ -1,75 +1,25 @@
-import getConfig from '$lib/server/Config';
-import { env } from '$env/dynamic/private';
-import { fetchAllPaginatedResults } from '$lib/server/FetchUtilities';
+import { bearerAuth, fetchAllPages, PluginClient } from '#lib/server/plugin-client';
 
-export default class AirtrailClient {
-	constructor() {}
-
-	async getAirtrailUrl(): Promise<string | null> {
-		const config = await getConfig();
-		return config.plugins.airtrail?.url || null;
-	}
-
-	async getApiUrl(path: string): Promise<string> {
-		const baseUrl = await this.getAirtrailUrl();
-
-		if (!baseUrl) throw new Error('AirTrail URL is not configured');
-		const url = new URL(path, baseUrl);
-		return url.toString();
+class AirtrailClient extends PluginClient {
+	constructor() {
+		super('airtrail', 'AirTrail', bearerAuth('AIRTRAIL_TOKEN'));
 	}
 
 	async getStats(): Promise<AirtrailStats> {
-		const apiUrl = await this.getApiUrl('/api/v1/stats');
-		const response = await this.authenticatedFetch(apiUrl);
-
-		if (!response.ok) {
-			throw new Error(`Failed to fetch AirTrail statistics: ${response.statusText}`);
-		}
-		return ((await response.json()) as AirtrailStatsResponse).data;
+		return (await this.json<{ data: AirtrailStats }>('/api/v1/stats')).data;
 	}
 
-	async getAllFlights(): Promise<AirtrailFlight[]> {
-		return fetchAllPaginatedResults<AirtrailFlight>(async (cursor) => {
-			let url = await this.getApiUrl('/api/v1/flights?limit=100');
-			if (cursor) {
-				url += `&cursor=${cursor}`;
-			}
-			const response = await this.authenticatedFetch(url);
-
-			if (!response.ok) {
-				throw new Error(`Failed to fetch AirTrail flights: ${response.statusText}`);
-			}
-			const data = (await response.json()) as AirtrailFlightListResponse;
-			return {
-				cursor: data.page?.nextCursor ?? null,
-				results: data.data
-			};
+	getAllFlights(): Promise<AirtrailFlight[]> {
+		return fetchAllPages(async (cursor) => {
+			const page = await this.json<AirtrailFlightListResponse>('/api/v1/flights', {
+				params: { limit: 100, cursor: cursor ?? undefined }
+			});
+			return { cursor: page.page?.nextCursor, results: page.data };
 		});
-	}
-
-	async authenticatedFetch(url: string, options: RequestInit = {}): Promise<Response> {
-		const token = env.AIRTRAIL_TOKEN;
-		if (!token) throw new Error('AIRTRAIL_TOKEN is not set');
-
-		const headers = new Headers(options.headers);
-		headers.set('Authorization', `Bearer ${token}`);
-
-		const response = await fetch(url, {
-			...options,
-			headers
-		});
-
-		if (response.status === 401) {
-			throw new Error('Unauthorized: Invalid AIRTRAIL_TOKEN');
-		}
-
-		return response;
 	}
 }
 
-export interface AirtrailStatsResponse {
-	data: AirtrailStats;
-}
+export const airtrail = new AirtrailClient();
 
 export interface AirtrailStats {
 	flights: number;
@@ -82,22 +32,20 @@ export interface AirtrailStats {
 	topRoute: object | null;
 }
 
-export interface AirtrailFlightListResponse {
+interface AirtrailFlightListResponse {
 	data: AirtrailFlight[];
-	page: {
-		nextCursor: string | null;
-	};
+	page: { nextCursor: string | null };
 }
 
 export interface AirtrailFlight {
 	id: number;
 	date: string;
 	duration: number | null;
-	from: AirTrailAirport | null;
-	to: AirTrailAirport | null;
+	from: AirtrailAirport | null;
+	to: AirtrailAirport | null;
 }
 
-export interface AirTrailAirport {
+export interface AirtrailAirport {
 	latitude: number | null;
 	longitude: number | null;
 }

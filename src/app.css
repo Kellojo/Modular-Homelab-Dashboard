@@ -1,52 +1,196 @@
-:root {
-	--primaryText: hsl(0, 0%, 90%);
-	--secondaryText: hsl(0, 0%, 60%);
-	--backgroundDark: hsl(0, 0%, 0%);
-	--background: hsl(0, 0%, 5%, 50%);
-	--backgroundTextContrastShadow: hsl(0, 0%, 5%, 25%);
-	--backgroundLight: hsl(0, 0%, 10%);
-	--borderColor: hsl(0, 0%, 15%, 90%);
-	--borderHoverColor: hsl(0, 0%, 25%, 90%);
+@import 'tailwindcss';
+@import '@fontsource-variable/inter';
 
-	--shadow-highlight: hsla(0, 0%, 100%, 15%);
-	--shadow-dark: hsla(0, 0%, 0%, 30%);
-	--shadow-mid: hsla(0, 0%, 0%, 15%);
+/*
+ * Dark-only theme: widgets float over a (often busy) background image, so the palette is
+ * tuned for translucent cards on a dark backdrop. Neutral hue 60 matches Chatty's palette.
+ */
+@theme {
+	--font-sans: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
 
-	--shadow-s:
-		inset 0 1px 2px var(--shadow-highlight), 0 1px 2px var(--shadow-dark),
-		0 2px 4px var(--shadow-mid);
-	--shadow-m:
-		inset 0 1px 2px var(--shadow-highlight), 0 2px 4px var(--shadow-dark),
-		0 4px 8px var(--shadow-mid);
-	--shadow-l:
-		inset 0 1px 2px var(--shadow-highlight), 0 4px 6px var(--shadow-dark),
-		0 6px 10px var(--shadow-mid);
+	--color-background: oklch(0.15 0.003 60);
+	--color-foreground: oklch(0.94 0.002 60);
+	--color-muted-foreground: oklch(0.7 0.006 60);
+	--color-subtle-foreground: oklch(0.62 0.006 60);
+	--color-card: oklch(0.21 0.003 60 / 0.6);
+	--color-card-hover: oklch(0.25 0.003 60 / 0.68);
+	--color-track: oklch(0.9 0.002 60 / 0.08);
+	--color-border: oklch(0.9 0.002 60 / 0.1);
+	--color-border-strong: oklch(0.9 0.002 60 / 0.18);
 
-	--success: hsl(108, 60%, 57%);
-	--successSecondary: hsl(108, 60%, 17%);
+	--color-success: oklch(0.74 0.16 155);
+	--color-warning: oklch(0.82 0.15 80);
+	--color-error: oklch(0.68 0.19 24);
+	--color-info: oklch(0.7 0.14 250);
+	--color-unknown: oklch(0.56 0.006 60);
 
-	--warning: hsl(39, 100%, 50%);
-	--warningSecondary: hsl(39, 100%, 10%);
-
-	--error: hsl(0, 80%, 60%);
-	--errorSecondary: hsl(0, 80%, 20%);
-
-	--info: hsl(204, 100%, 50%);
-	--infoSecondary: hsl(204, 100%, 15%);
-
-	--cellSize: 128px;
-	--cellGap: 1rem;
+	--radius-widget: 1.125rem;
 }
 
-:root {
-	min-height: 100%;
-	background-color: var(--backgroundDark);
-	color: var(--primaryText);
+@layer base {
+	:root {
+		color-scheme: dark;
+		-webkit-font-smoothing: antialiased;
+		-moz-osx-font-smoothing: grayscale;
+		font-feature-settings: 'cv11', 'ss01';
+	}
+
+	html {
+		@apply bg-background font-sans text-foreground;
+	}
+
+	body {
+		@apply min-h-dvh;
+	}
+
+	* {
+		@apply border-border;
+	}
+
+	:focus-visible {
+		@apply outline-2 outline-offset-2 outline-foreground/60;
+	}
+
+	::selection {
+		@apply bg-info/35;
+	}
 }
 
-body {
-	margin: 0;
-	padding: 0;
-	box-sizing: border-box;
-	min-height: 100vh;
+/* Status colour of an element, set from its `data-state` (a ValueState). */
+@utility state-color {
+	--state: var(--color-unknown);
+
+	&[data-state='success'] {
+		--state: var(--color-success);
+	}
+	&[data-state='warning'] {
+		--state: var(--color-warning);
+	}
+	&[data-state='error'] {
+		--state: var(--color-error);
+	}
+	&[data-state='info'] {
+		--state: var(--color-info);
+	}
+}
+
+/*
+ * Text that has to fit a small tile: wraps between words first, hyphenates long words
+ * (needs `lang` on <html>), and only then breaks mid-word. Never splits "Whiteboard" into
+ * "Whiteb / oard" the way `word-break: break-all` did.
+ */
+@utility text-fit {
+	overflow-wrap: break-word;
+	hyphens: auto;
+	text-wrap: balance;
+}
+
+/* Fades the top and bottom edge of a scroll area. */
+@utility scroll-fade {
+	scrollbar-width: none;
+	mask-image: linear-gradient(
+		to bottom,
+		transparent,
+		black 0.5rem,
+		black calc(100% - 0.75rem),
+		transparent
+	);
+
+	&::-webkit-scrollbar {
+		display: none;
+	}
+}
+
+@keyframes shimmer {
+	from {
+		background-position: 100% 0;
+	}
+	to {
+		background-position: -100% 0;
+	}
+}
+
+@utility skeleton {
+	background: linear-gradient(
+			90deg,
+			var(--color-track) 0%,
+			oklch(0.9 0.002 60 / 0.16) 50%,
+			var(--color-track) 100%
+		)
+		0 0 / 200% 100%;
+	animation: shimmer 1.6s ease-in-out infinite;
+
+	@media (prefers-reduced-motion: reduce) {
+		animation: none;
+	}
+}
+
+/*
+ * Widget grid: square cells sized from the section's width, so tiles fill the available
+ * space at every breakpoint (8 / 6 / 4 / 3 / 2 columns) instead of a fixed 128px.
+ * Widgets set data-w / data-h; spans larger than the column count shrink to fit.
+ */
+@layer components {
+	.widget-section {
+		container: widget-section / inline-size;
+	}
+
+	.widget-grid {
+		--cols: 2;
+		--gap: 0.75rem;
+		--cell: calc((100cqi - (var(--cols) - 1) * var(--gap)) / var(--cols));
+
+		display: grid;
+		grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+		grid-auto-rows: var(--cell);
+		gap: var(--gap);
+
+		& > [data-w='2'] {
+			grid-column: span 2;
+		}
+		& > [data-w='3'] {
+			grid-column: span 3;
+		}
+		& > [data-w='4'] {
+			grid-column: span 4;
+		}
+		& > [data-h='2'] {
+			grid-row: span 2;
+		}
+		& > [data-h='3'] {
+			grid-row: span 3;
+		}
+	}
+
+	@container widget-section (width < 420px) {
+		.widget-grid > :is([data-w='3'], [data-w='4']) {
+			grid-column: span 2;
+		}
+	}
+	@container widget-section (420px <= width < 560px) {
+		.widget-grid {
+			--cols: 3;
+		}
+		.widget-grid > [data-w='4'] {
+			grid-column: span 3;
+		}
+	}
+	@container widget-section (560px <= width < 820px) {
+		.widget-grid {
+			--cols: 4;
+			--gap: 0.875rem;
+		}
+	}
+	@container widget-section (820px <= width < 1100px) {
+		.widget-grid {
+			--cols: 6;
+			--gap: 0.875rem;
+		}
+	}
+	@container widget-section (width >= 1100px) {
+		.widget-grid {
+			--cols: 8;
+			--gap: 1rem;
+		}
+	}
 }

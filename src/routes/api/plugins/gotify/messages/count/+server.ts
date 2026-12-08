@@ -1,31 +1,20 @@
-import { getDateDaysAgo } from '$lib/common/Date';
-import { createWidgetEndpoint } from '$lib/server/StandardWidgetDataEndpoint';
-import type { FillDataWidgetValue } from '$lib/types/DataWidgetValueTypes';
-import { ValueState } from '$lib/types/valueState';
-import GotifyApiClient from '../../GotifyClient';
+import { pluralize } from '#lib/format';
+import { createWidgetEndpoint } from '#lib/server/endpoints';
+import { ValueState, type FillDataWidgetValue } from '#lib/types';
+import { sinceFromUrl } from '#lib/server/dates';
+import { gotify } from '../../GotifyClient';
 
-export const GET = createWidgetEndpoint(
-	'gotify/messages/count',
-	async (url: URL): Promise<FillDataWidgetValue> => {
-        const sinceDays = url.searchParams.get('since');
-        const since = getDateDaysAgo(Number(sinceDays) || 14);
+export const GET = createWidgetEndpoint(async (requestUrl): Promise<FillDataWidgetValue> => {
+	const { since, days } = sinceFromUrl(requestUrl);
+	const [messages, url] = await Promise.all([gotify.getMessagesSince(since), gotify.getBaseUrl()]);
+	const count = messages.length;
 
-		const gotifyClient = new GotifyApiClient();
-		const messages = await gotifyClient.getAllMessages(since);
-		const overallMessageCount = messages.length;
-
-		let text = `${overallMessageCount} ${overallMessageCount === 1 ? 'message' : 'messages'}`;
-		if (overallMessageCount === 0) {
-			text = 'No messages found';
-		}
-
-		return {
-			value: overallMessageCount,
-			classification: overallMessageCount > 0 ? ValueState.Success : ValueState.Info,
-			unit: 'Messages',
-			displayValue: text,
-			url: (await gotifyClient.getGotifyUrl()) || '',
-			tooltip: `${overallMessageCount} messages present in Gotify`
-		};
-	}
-);
+	return {
+		value: count,
+		classification: count > 0 ? ValueState.Success : ValueState.Info,
+		unit: 'Messages',
+		displayValue: count === 0 ? 'No messages found' : pluralize(count, 'message'),
+		url: url ?? undefined,
+		tooltip: `${pluralize(count, 'message')} in the last ${pluralize(days, 'day')}`
+	};
+});

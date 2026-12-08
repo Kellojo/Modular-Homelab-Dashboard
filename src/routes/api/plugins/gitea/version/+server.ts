@@ -1,18 +1,14 @@
-import { createWidgetEndpoint } from '$lib/server/StandardWidgetDataEndpoint';
-import { ValueState } from '$lib/types/valueState';
-import GiteaClient from '../GiteaClient';
-import type { FillDataWidgetValue } from '$lib/types/DataWidgetValueTypes';
+import { createWidgetEndpoint } from '#lib/server/endpoints';
+import { ValueState, type FillDataWidgetValue } from '#lib/types';
+import { gitea } from '../GiteaClient';
 
-export const GET = createWidgetEndpoint('gitea/version', async (): Promise<FillDataWidgetValue> => {
-	const giteaClient = new GiteaClient();
-	const version = await giteaClient.getVersion();
-	const url = await giteaClient.getGiteaUrl();
-
+export const GET = createWidgetEndpoint(async (): Promise<FillDataWidgetValue> => {
+	const [version, url] = await Promise.all([gitea.getVersion(), gitea.getBaseUrl()]);
 	return {
 		value: version,
 		classification: version ? ValueState.Success : ValueState.Error,
 		displayValue: `v${version}`,
-		url: url || '',
+		url: url ?? undefined,
 		unit: '',
 		tooltip: `Gitea version v${version}`
 	};

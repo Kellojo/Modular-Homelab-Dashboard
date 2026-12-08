@@ -1,28 +1,49 @@
-import getConfig from '$lib/server/Config';
+import { formatInteger, pluralize } from '#lib/format';
+import { createWidgetEndpoint } from '#lib/server/endpoints';
+import { PluginClient } from '#lib/server/plugin-client';
+import { ValueState, type FillDataWidgetValue } from '#lib/types';
 
-export default class ChattyClient {
-	constructor() {}
-
-	async getChattyUrl(): Promise<string | null> {
-		const config = await getConfig();
-		return config.plugins.chatty?.url || null;
+class ChattyClient extends PluginClient {
+	constructor() {
+		super('chatty', 'Chatty');
 	}
 
-	async getApiUrl(path: string): Promise<string> {
-		const baseUrl = await this.getChattyUrl();
-
-		if (!baseUrl) throw new Error('Chatty URL is not configured');
-		const url = new URL(path, baseUrl);
-		return url.toString();
+	getStatistics(): Promise<ChattyStatistics> {
+		return this.json<ChattyStatistics>('/api/statistics');
 	}
+}
 
-	async getStatistics(): Promise<ChattyStatistics> {
-		const apiUrl = await this.getApiUrl('/api/statistics');
-		const response = await fetch(apiUrl);
+export const chatty = new ChattyClient();
 
-		if (!response.ok) throw new Error(`Failed to fetch Chatty statistics: ${response.statusText}`);
-		return (await response.json()) as ChattyStatistics;
+/** An endpoint showing one of the counters from Chatty's statistics. */
+export function createCountEndpoint(
+	pick: (stats: ChattyStatistics) => number,
+	options: {
+		unit: string;
+		singular: string;
+		tooltip: string;
+		/** Always classify as info instead of success/unknown depending on the count. */
+		informational?: boolean;
 	}
+) {
+	return createWidgetEndpoint(async (): Promise<FillDataWidgetValue> => {
+		const [stats, url] = await Promise.all([chatty.getStatistics(), chatty.getBaseUrl()]);
+		const count = pick(stats);
+		const classification = options.informational
+			? ValueState.Info
+			: count > 0
+				? ValueState.Success
+				: ValueState.Unknown;
+
+		return {
+			value: count,
+			classification,
+			unit: options.unit,
+			displayValue: pluralize(count, options.singular),
+			url: url ?? undefined,
+			tooltip: `${options.tooltip}: ${formatInteger(count)}`
+		};
+	});
 }
 
 export interface ChattyStatistics {

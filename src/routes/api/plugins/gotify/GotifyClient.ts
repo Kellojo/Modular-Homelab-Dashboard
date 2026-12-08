@@ -1,91 +1,60 @@
-import getConfig from '$lib/server/Config';
-import { env } from '$env/dynamic/private';
+import { pluralize } from '#lib/format';
+import { createWidgetEndpoint } from '#lib/server/endpoints';
+import { bearerAuth, PluginClient } from '#lib/server/plugin-client';
+import { ValueState, type FillDataWidgetValue } from '#lib/types';
 
-export default class GotifyApiClient {
-	constructor() {}
-
-	async getGotifyUrl(): Promise<string | null> {
-		const config = await getConfig();
-		return config.plugins.gotify?.url || null;
+class GotifyClient extends PluginClient {
+	constructor() {
+		super('gotify', 'Gotify', bearerAuth('GOTIFY_CLIENT_TOKEN'));
 	}
 
-	async getApiUrl(path: string): Promise<string> {
-		const baseUrl = await this.getGotifyUrl();
-
-		if (!baseUrl) throw new Error('Gotify URL is not configured');
-		const url = new URL(path, baseUrl);
-		return url.toString();
+	getAllApplications(): Promise<GotifyApplication[]> {
+		return this.json<GotifyApplication[]>('/application');
 	}
 
-	async getAllApplications(): Promise<GotifyApplication[]> {
-		const apiUrl = await this.getApiUrl('/application');
-		const response = await this.authenticatedFetch(apiUrl);
-		return (await response.json()) as GotifyApplication[];
+	getAllClients(): Promise<GotifyClientInfo[]> {
+		return this.json<GotifyClientInfo[]>('/client');
 	}
 
-	async getAllClients(): Promise<GotifyClient[]> {
-		const apiUrl = await this.getApiUrl('/client');
-		const response = await this.authenticatedFetch(apiUrl);
-		return (await response.json()) as GotifyClient[];
-	}
-
-	async getAllMessages(since?: Date): Promise<GotifyMessage[]> {
+	/** Messages received since the given date, newest first. */
+	async getMessagesSince(since: Date): Promise<GotifyMessage[]> {
 		const messages: GotifyMessage[] = [];
-		let nextCursor: number | null = null;
-		let shouldContinue = true;
-
+		let cursor: number | undefined;
 		do {
-			let apiUrl = await this.getApiUrl('/message');
-			if (nextCursor) {
-				apiUrl += `?since=${nextCursor}`;
-			}
-
-			const response = await this.authenticatedFetch(apiUrl);
-			const data: GotifyMessageResponse = await response.json();
-
-			if (since) {
-				const filteredMessages: GotifyMessage[] = [];
-
-				for (const message of data.messages) {
-					const messageDate = new Date(message.date);
-
-					if (messageDate >= since) {
-						filteredMessages.push(message);
-					} else {
-						shouldContinue = false;
-						break;
-					}
-				}
-
-				messages.push(...filteredMessages);
-			} else {
-				messages.push(...data.messages);
-			}
-
-			nextCursor = data.paging && shouldContinue ? data.paging.since : null;
-		} while (nextCursor);
-
+			const page = await this.json<GotifyMessageResponse>('/message', {
+				params: { since: cursor }
+			});
+			const recent = page.messages.filter((message) => new Date(message.date) >= since);
+			messages.push(...recent);
+			// Pages are ordered newest first, so an older message means we're done.
+			if (recent.length < page.messages.length) break;
+			cursor = page.paging?.since || undefined;
+		} while (cursor);
 		return messages;
 	}
+}
 
-	async authenticatedFetch(url: string, options: RequestInit = {}): Promise<Response> {
-		const token = env.GOTIFY_CLIENT_TOKEN;
-		if (!token) throw new Error('GOTIFY_CLIENT_TOKEN is not set');
+export const gotify = new GotifyClient();
 
-		const headers = new Headers(options.headers);
-		headers.set('Authorization', `Bearer ${token}`);
-
-		const response = await fetch(url, {
-			...options,
-			headers
-		});
-
-		if (response.status === 401) {
-			throw new Error('Unauthorized: Invalid GOTIFY_CLIENT_TOKEN');
-		}
-
-		return response;
-	}
+/** An endpoint counting configured Gotify applications or clients. */
+export function createCountEndpoint(
+	list: () => Promise<unknown[]>,
+	{ unit, singular }: { unit: string; singular: string }
+) {
+	return createWidgetEndpoint(async (): Promise<FillDataWidgetValue> => {
+		const [items, url] = await Promise.all([list(), gotify.getBaseUrl()]);
+		const count = items.length;
+		return {
+			value: count,
+			classification: count > 0 ? ValueState.Success : ValueState.Error,
+			unit,
+			displayValue: count === 0 ? `No ${singular}s found` : pluralize(count, singular),
+			min: 0,
+			max: count,
+			url: url ?? undefined,
+			tooltip: `${pluralize(count, singular)} configured in Gotify`
+		};
+	});
 }
 
 export interface GotifyApplication {
@@ -98,18 +67,14 @@ export interface GotifyApplication {
 	lastUsed: string;
 }
 
-export interface GotifyClient {
+export interface GotifyClientInfo {
 	id: number;
 	name: string;
 	lastUsed: string;
 }
 
-export interface GotifyMessageResponse {
-	paging: {
-		size: number;
-		since: number;
-		limit: number;
-	};
+interface GotifyMessageResponse {
+	paging: { size: number; since: number; limit: number };
 	messages: GotifyMessage[];
 }
 

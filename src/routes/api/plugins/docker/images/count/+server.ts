@@ -1,21 +1,15 @@
-import { createWidgetEndpoint } from '$lib/server/StandardWidgetDataEndpoint';
-import type { FillDataWidgetValue } from '$lib/types/DataWidgetValueTypes';
-import { ValueState } from '$lib/types/valueState';
-import DockerClient from '../../DockerClient';
+import { pluralize } from '#lib/format';
+import { createWidgetEndpoint } from '#lib/server/endpoints';
+import { ValueState, type FillDataWidgetValue } from '#lib/types';
+import { getImages } from '../../DockerClient';
 
-export const GET = createWidgetEndpoint(
-	'docker/images/count',
-	async (): Promise<FillDataWidgetValue> => {
-		const dockerClient = new DockerClient();
-
-		const imageCount = await dockerClient.getImageCount();
-
-		return {
-			value: imageCount,
-			classification: ValueState.Success,
-			unit: 'images',
-			displayValue: `${imageCount}`,
-			tooltip: `${new Date().toLocaleString()}: ${imageCount} images`
-		};
-	}
-);
+export const GET = createWidgetEndpoint(async (): Promise<FillDataWidgetValue> => {
+	const count = (await getImages()).length;
+	return {
+		value: count,
+		classification: ValueState.Success,
+		unit: 'images',
+		displayValue: `${count}`,
+		tooltip: pluralize(count, 'image')
+	};
+});

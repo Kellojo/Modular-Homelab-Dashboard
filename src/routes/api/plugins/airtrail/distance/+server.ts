@@ -1,40 +1,31 @@
-import { formatInteger } from '$lib/common/Formatter';
-import { createWidgetEndpoint } from '$lib/server/StandardWidgetDataEndpoint';
-import type { FillDataWidgetValue } from '$lib/types/DataWidgetValueTypes';
-import { ValueState } from '$lib/types/valueState';
-import AirtrailClient from '../AirtrailClient';
-import { aggregateForCurrentYear, estimateDistanceForYear, formatCombined, yearPlusAllTooltip } from '../helpers';
+import { formatInteger } from '#lib/format';
+import { createWidgetEndpoint } from '#lib/server/endpoints';
+import { ValueState, type FillDataWidgetValue } from '#lib/types';
+import { airtrail } from '../AirtrailClient';
+import {
+	estimateDistanceThisYear,
+	formatCombined,
+	sumByYear,
+	yearPlusAllTooltip
+} from '../helpers';
 
-export const GET = createWidgetEndpoint(
-	'airtrail/distance',
-	async (): Promise<FillDataWidgetValue> => {
-		const client = new AirtrailClient();
-		const stats = await client.getStats();
-		const overall = stats.distanceKm;
+export const GET = createWidgetEndpoint(async (): Promise<FillDataWidgetValue> => {
+	const [stats, flights, url] = await Promise.all([
+		airtrail.getStats(),
+		airtrail.getAllFlights(),
+		airtrail.getBaseUrl()
+	]);
+	const distance = estimateDistanceThisYear(sumByYear(flights), stats.distanceKm);
+	const hasData = stats.flights > 0 && stats.distanceKm > 0;
 
-		const flights = await client.getAllFlights();
-		const { thisYear, overall: overallFlights } = aggregateForCurrentYear(flights);
-
-		if (stats.flights === 0 || overall === 0) {
-			return {
-				value: 0,
-				classification: ValueState.Unknown,
-				unit: 'km',
-				displayValue: '0 km',
-				url: (await client.getAirtrailUrl()) || '',
-				tooltip: 'Distance: 0 km all time'
-			};
-		}
-
-		const thisYearDistance = estimateDistanceForYear(thisYear, overallFlights, overall);
-
-		return {
-			value: thisYearDistance,
-			classification: ValueState.Success,
-			unit: 'km',
-			displayValue: formatCombined(thisYearDistance, overall, 'km'),
-			url: (await client.getAirtrailUrl()) || '',
-			tooltip: yearPlusAllTooltip('Distance', thisYearDistance, overall, (v) => `${formatInteger(v)} km`)
-		};
-	}
-);
+	return {
+		value: hasData ? distance.thisYear : 0,
+		classification: hasData ? ValueState.Success : ValueState.Unknown,
+		unit: 'km',
+		displayValue: hasData ? formatCombined(distance, 'km') : '0 km',
+		url: url ?? undefined,
+		tooltip: hasData
+			? yearPlusAllTooltip('Distance', distance, (v) => `${formatInteger(v)} km`)
+			: 'Distance: 0 km all time'
+	};
+});

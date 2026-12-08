@@ -1,14 +1,16 @@
-import { logError } from '$lib/common/Logger';
-import getConfig from '../lib/server/Config';
 import { error } from '@sveltejs/kit';
+import { getConfig } from '#lib/server/config';
+import { errorMessage, logger } from '#lib/server/logger';
+import { groupIntoSections } from '#lib/sections';
+import type { PageServerLoad } from './$types';
 
-export async function load() {
+export const load: PageServerLoad = async () => {
 	try {
-		const data = await getConfig();
-		return data;
+		const { config, widgets } = await getConfig();
+		// Only what the page renders: plugin settings stay on the server.
+		return { settings: config, sections: groupIntoSections(widgets) };
 	} catch (e) {
-		logError(`Error reading dashboard.yaml: ${e}`, 'CONFIG');
-		if (e instanceof Error) return error(500, e.message);
-		return error(500, 'Unknown error');
+		logger.error('CONFIG', errorMessage(e));
+		error(500, errorMessage(e));
 	}
-}
+};

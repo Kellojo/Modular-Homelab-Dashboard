@@ -5,282 +5,154 @@ description: Add a new integration to the homelab dashboard. Use when adding API
 
 # Adding a New Integration to the Homelab Dashboard
 
-This skill covers the complete process of adding a new integration: API client, widget endpoints, Config.ts registration, dashboard.yaml config, and documentation on the docs branch.
+An integration (plugin) is a client for the upstream service plus one SvelteKit endpoint per
+data point. No frontend changes are needed unless you add a new widget subtype.
 
-## Integration Anatomy
-
-An integration consists of these pieces in the main branch:
+## Anatomy
 
 ```
 src/routes/api/plugins/<plugin>/
-├── <Plugin>Client.ts          # API client (optional)
-└── <datapoint>/
-    └── +server.ts             # One per widget datapoint
-    └── <nested>/
-        └── +server.ts         # Dots in datapoint become directory levels
+├── <Plugin>Client.ts          # extends PluginClient, exports a singleton
+└── <datapoint>/+server.ts     # one per data point; dots in a datapoint are directory levels
 ```
 
-And these registrations:
+A widget with `datasource: example` and `datapoint: foo.bar` fetches
+`GET /api/plugins/example/foo/bar` (`src/routes/api/plugins/example/foo/bar/+server.ts`).
+`datafilters` arrive as query parameters.
 
-| Location | What to change |
-|---|---|
-| `src/lib/server/Config.ts` | Add plugin config shape to `plugins` interface + default init |
-| `dashboard.yaml` | Add `plugins.<name>.url` + widget entries |
+Registrations:
 
-No changes are needed to `src/routes/+page.svelte` unless you need a new widget subtype.
+| Location         | What to change                                                        |
+| ---------------- | --------------------------------------------------------------------- |
+| `src/env.ts`     | Declare the plugin's secret(s), if any (optional, with a description) |
+| `dashboard.yaml` | Add `plugins.<name>.url` + example widgets                            |
+
+The `plugins` section is free-form (`Record<string, PluginConfig>`), so no config code changes
+are needed. Read extra plugin options with `getPluginConfig<MyConfig>('example')`.
+
+## Imports (SvelteKit 3)
+
+- Shared code uses subpath imports: `#lib/...` (not `$lib`).
+- Secrets: `$app/env/private` (declared in `src/env.ts`), never `process.env`.
+
+| Module                      | Provides                                                                      |
+| --------------------------- | ----------------------------------------------------------------------------- |
+| `#lib/server/plugin-client` | `PluginClient`, `bearerAuth`, `requireEnv`, `fetchAllPages`, `HttpError`      |
+| `#lib/server/endpoints`     | `createWidgetEndpoint`, `createHistoryEndpoint`                               |
+| `#lib/server/config`        | `getConfig`, `getPluginConfig`                                                |
+| `#lib/server/logger`        | `logger.info(scope, message)` etc., `errorMessage(e)`                         |
+| `#lib/server/dates`         | `daysAgo`, `sinceFromUrl`, `groupByDay`                                       |
+| `#lib/format`               | `formatInteger`, `pluralize`, `formatFileSize`, `formatTimeAgo`, `formatDate` |
+| `#lib/types`                | `ValueState`, `getValueStateLIB/HIB`, `FillDataWidgetValue`, ...              |
+
+## 1. Declare secrets (if any)
+
+```ts
+// src/env.ts, inside defineEnvVars({...})
+EXAMPLE_TOKEN: { ...optional, description: 'Example API token.' },
+```
+
+## 2. Client
+
+```ts
+// src/routes/api/plugins/example/ExampleClient.ts
+import { bearerAuth, PluginClient } from '#lib/server/plugin-client';
+
+class ExampleClient extends PluginClient {
+	constructor() {
+		// key under `plugins` in dashboard.yaml, display name for errors, auth headers
+		super('example', 'Example', bearerAuth('EXAMPLE_TOKEN'));
+	}
+
+	async getCount(): Promise<number> {
+		const data = await this.json<{ total: number }>('/api/items', { params: { limit: 1 } });
+		return data.total;
+	}
+}
+
+export const example = new ExampleClient();
+```
+
+`PluginClient` resolves paths against the configured URL, adds the headers, times out after
+10s and throws a readable `HttpError` on non-2xx responses (401/403 mention credentials).
+
+Auth patterns: `bearerAuth('X_TOKEN')` (Bearer), `bearerAuth('GITEA_TOKEN', 'token')` (custom
+scheme), `() => ({ 'X-N8N-API-KEY': requireEnv('N8N_API_KEY') })` (header), no third argument
+for public APIs (Chatty, Uptime Kuma). Pi-hole shows session-based auth.
+
+Paginated APIs:
+
+```ts
+return fetchAllPages(async (cursor) => {
+	const page = await this.json<Page>('/api/items', { params: { cursor: cursor ?? undefined } });
+	return { cursor: page.nextCursor, results: page.items };
+});
+```
+
+## 3. Endpoints
+
+**Current value** — the server records a history point on every scheduled refresh:
+
+```ts
+// src/routes/api/plugins/example/count/+server.ts
+import { pluralize } from '#lib/format';
+import { createWidgetEndpoint } from '#lib/server/endpoints';
+import { ValueState, type FillDataWidgetValue } from '#lib/types';
+import { example } from '../ExampleClient';
+
+export const GET = createWidgetEndpoint(async (url): Promise<FillDataWidgetValue> => {
+	const [count, baseUrl] = await Promise.all([example.getCount(), example.getBaseUrl()]);
+	return {
+		value: count,
+		classification: count > 0 ? ValueState.Success : ValueState.Unknown,
+		unit: 'items',
+		displayValue: pluralize(count, 'item'),
+		url: baseUrl ?? undefined,
+		tooltip: `Total items: ${count}`
+	};
+});
+```
+
+**Upstream already has a history** (daily counts, heatmaps) — return `current` and `history`:
+
+```ts
+export const GET = createHistoryEndpoint(async (url) => ({
+	current: { ...value(total), url: baseUrl ?? undefined },
+	history: days.map((d) => ({ timestamp: new Date(d.date), value: value(d.count) }))
+}));
+```
+
+Both factories log errors and answer `500 { error }`, which the widget shows as "Unavailable".
+History is kept per endpoint path + filters, capped at `config.historyLength`.
+
+## Widget values
+
+| Field            | Type               | Description                                          |
+| ---------------- | ------------------ | ---------------------------------------------------- |
+| `displayValue`   | `string`           | The text shown on the tile ("847 conversations")     |
+| `value`          | `number \| string` | Numeric value for fills, bars and lines              |
+| `classification` | `ValueState`       | `success`, `warning`, `error`, `info`, `unknown`     |
+| `tooltip`        | `string`           | Hover text                                           |
+| `url`            | `string?`          | Click-through link                                   |
+| `unit`           | `string`           | Unit label                                           |
+| `min` / `max`    | `number?`          | Scale for fill, progressbar and line (default 0-100) |
+| `gradient`       | `Gradient?`        | Colour scale for line charts                         |
+
+`list` widgets return `{ displayValue, items: FillDataWidgetValue[] }`; `text` widgets only
+need `displayValue` and `classification`.
+
+## Widget subtypes
+
+`text`, `fill`, `progressbar`, `line`, `bar`, `statushistory`, `heatmap` (one point per day),
+`list`. Components live in `src/lib/components/DataWidget.svelte` and `components/charts/`.
+
+## Verify
+
+`npm run check && npm run lint && npm test`, then hit the endpoint on the dev server.
 
 ## Documentation (docs branch)
 
-Every integration needs a documentation page on the `docs` branch:
-
-1. Switch to or branch off `docs`
-2. Create `docs/Available Plugins/<PluginName>.md`
-3. Commit the change
-
-Template:
-```markdown
-Banner image line
-Plugin description
-Config setup (URL in plugins section)
-Auth setup (environment variables, skip if no auth)
-Data Points section (list all datapoints)
-Example Configuration section (sample widgets)
-```
-
-The `metadata.yaml` in the same directory controls the ordering (`order: 3` for a third-level nav item). Existing plugins (Gitea, n8n, Karakeep, etc.) show the exact format to follow.
-
-For integrations with **no authentication** (public endpoints), omit the environment variable section entirely. The Chatty integration is an example of this.
-
-## Step-by-Step (main branch)
-
-### 1. Register the plugin in Config.ts
-
-Add the plugin config shape to the `plugins` interface:
-
-```typescript
-// src/lib/server/Config.ts inside the `plugins` interface
-example: {
-    url?: string;
-};
-```
-
-Add default initialization in the YAML parser (two places):
-
-```typescript
-// In the fallback when `!config.plugins`:
-config.plugins = {
-    // ... existing ...
-    example: {}
-};
-
-// Add a guard line after the existing ones:
-if (!config.plugins.example) config.plugins.example = {};
-```
-
-### 2. Create the API client (optional)
-
-If the external service needs authentication or has multiple endpoints, create a client class at `src/routes/api/plugins/<plugin>/<Plugin>Client.ts`:
-
-```typescript
-import getConfig from '$lib/server/Config';
-import { env } from '$env/dynamic/private';
-
-export default class ExampleClient {
-    constructor() {}
-
-    async getBaseUrl(): Promise<string | null> {
-        const config = await getConfig();
-        return config.plugins.example?.url || null;
-    }
-
-    async getApiUrl(path: string): Promise<string> {
-        const baseUrl = await this.getBaseUrl();
-        if (!baseUrl) throw new Error('Example URL is not configured');
-        return new URL(path, baseUrl).toString();
-    }
-}
-```
-
-### 3. Create data endpoint(s)
-
-Each widget in `dashboard.yaml` with `datasource: example` and `datapoint: foo.bar` resolves to `GET /api/plugins/example/foo/bar`, mapping to `src/routes/api/plugins/example/foo/bar/+server.ts`.
-
-**Dot-to-path mapping:** `conversations.daily` becomes directory `conversations/daily/+server.ts`.
-
-Import paths: endpoints one level deep use `../ExampleClient`, two levels deep use `../../ExampleClient`.
-
-#### Standard endpoint (for current-value widgets)
-
-Uses `createWidgetEndpoint` existing integrations accumulate history server-side via the CRON job.
-
-```typescript
-import { formatInteger } from '$lib/common/Formatter';
-import { createWidgetEndpoint } from '$lib/server/StandardWidgetDataEndpoint';
-import type { FillDataWidgetValue } from '$lib/types/DataWidgetValueTypes';
-import { ValueState } from '$lib/types/valueState';
-import ExampleClient from '../ExampleClient';
-
-export const GET = createWidgetEndpoint(
-    'example/count',
-    async (): Promise<FillDataWidgetValue> => {
-        const client = new ExampleClient();
-        const count = await client.getCount();
-
-        return {
-            value: count,
-            classification: count > 0 ? ValueState.Success : ValueState.Unknown,
-            unit: 'Items',
-            displayValue: `${formatInteger(count)} ${count === 1 ? 'item' : 'items'}`,
-            url: (await client.getBaseUrl()) || '',
-            tooltip: `Total items: ${formatInteger(count)}`
-        };
-    }
-);
-```
-
-#### Pass-through history endpoint (for time series / heatmaps)
-
-Uses `createPassThroughHistoryEndpoint` when the external API already provides history data. Returns both `current` and `history` in one response.
-
-```typescript
-import { formatInteger } from '$lib/common/Formatter';
-import { createPassThroughHistoryEndpoint } from '$lib/server/PassThroughWidgetDataEndpoint';
-import type { DataWidgetResponse, FillDataWidgetValue } from '$lib/types/DataWidgetValueTypes';
-import { ValueState } from '$lib/types/valueState';
-import ExampleClient from '../../ExampleClient';
-
-export const GET = createPassThroughHistoryEndpoint(
-    'example/daily',
-    async (): Promise<DataWidgetResponse<FillDataWidgetValue>> => {
-        const client = new ExampleClient();
-        const dailyData = await client.getDailyData();
-
-        const overall = dailyData.reduce((sum, d) => sum + d.count, 0);
-        const current: FillDataWidgetValue = {
-            displayValue: `${formatInteger(overall)} total`,
-            value: overall,
-            classification: ValueState.Success,
-            unit: '',
-            url: (await client.getBaseUrl()) || '',
-            tooltip: `Overall: ${formatInteger(overall)}`
-        };
-
-        return {
-            current,
-            history: dailyData.map(d => ({
-                timestamp: new Date(d.date),
-                value: {
-                    displayValue: `${formatInteger(d.count)} items`,
-                    value: d.count,
-                    classification: d.count > 0 ? ValueState.Success : ValueState.Unknown,
-                    unit: '',
-                    tooltip: `Items on ${d.date}: ${formatInteger(d.count)}`
-                }
-            }))
-        };
-    }
-);
-```
-
-The `timestamp` fields must be `Date` objects. The Heatmap component uses `areOnSameDay()` to match them to calendar days.
-
-## Authentication Patterns
-
-### Bearer Token
-
-Used by Gitea, Gotify, Home Assistant, Karakeep:
-
-```typescript
-import { env } from '$env/dynamic/private';
-
-async authenticatedFetch(url: string, options: RequestInit = {}): Promise<Response> {
-    const token = env.EXAMPLE_TOKEN;
-    if (!token) throw new Error('EXAMPLE_TOKEN is not set');
-
-    const headers = new Headers(options.headers);
-    headers.set('Authorization', `Bearer ${token}`);
-
-    const response = await fetch(url, { ...options, headers });
-    if (response.status === 401) {
-        throw new Error('Unauthorized: Invalid EXAMPLE_TOKEN');
-    }
-    return response;
-}
-```
-
-### API Key Header
-
-Used by n8n: `headers.set('X-N8N-API-KEY', apiKey);`
-
-### No Auth
-
-Used by Chatty (public `/api/statistics` endpoint):
-
-```typescript
-const response = await fetch(apiUrl);
-```
-
-### Session-Based
-
-Used by Pi-hole: password authentication to get a session ID. See `PiholeClient.ts`.
-
-## Widget Value Types
-
-All endpoints return `FillDataWidgetValue`:
-
-| Field | Type | Description |
-|---|---|---|
-| `displayValue` | `string` | Display text (e.g. "847 conversations") |
-| `value` | `number \| string` | Numeric value for fill/opacity |
-| `classification` | `ValueState` | `success`, `warning`, `error`, `info`, `unknown` |
-| `tooltip` | `string` | Hover tooltip text |
-| `url` | `string?` | Click-through URL |
-| `unit` | `string` | Unit label ("%", "GB", "Items") |
-| `min` | `number?` | Min value for fill widgets |
-| `max` | `number?` | Max value for fill widgets |
-| `gradient` | `Gradient?` | Custom color gradient |
-
-## Widget Subtypes
-
-| Subtype | Component | Use for |
-|---|---|---|
-| `fill` | FillWidget | Single value with fill bar |
-| `text` | TextDataWidget | Simple text display |
-| `progressbar` | ProgressWidget | Progress bar |
-| `line` | LineHistoryDataWidget | Time series line chart |
-| `statushistory` | StatusHistoryDataWidget | Status over time |
-| `bar` | BarHistoryDataWidget | Bar chart |
-| `heatmap` | HeatmapDataWidget | GitHub-style contribution heatmap |
-| `list` | StatusListDataWidget | List of status items |
-
-## Paginated APIs
-
-Use `fetchAllPaginatedResults` from `$lib/server/FetchUtilities`:
-
-```typescript
-import { fetchAllPaginatedResults } from '$lib/server/FetchUtilities';
-
-async getAllItems(): Promise<Item[]> {
-    return fetchAllPaginatedResults<Item>(async (cursor) => {
-        let url = await this.getApiUrl('/api/items');
-        if (cursor) url += `?cursor=${cursor}`;
-        const response = await this.authenticatedFetch(url);
-        const data = await response.json();
-        return { cursor: data.nextCursor, results: data.items };
-    });
-}
-```
-
-## CRON History Refresh
-
-The server-side CRON job (`src/hooks.server.ts`) calls every widget endpoint with `?addToHistory=true` on the schedule defined by `config.refreshCron` (default: `*/5 * * * *`). This populates the in-memory history store for `createWidgetEndpoint` endpoints. Pass-through history endpoints return their own history each call and do not need this.
-
-## Reference: Chatty Integration
-
-The `chatty` integration is a minimal, no-auth example:
-- `src/routes/api/plugins/chatty/ChattyClient.ts`
-- `src/routes/api/plugins/chatty/conversations/+server.ts`
-- `src/routes/api/plugins/chatty/conversations/daily/+server.ts`
-- `src/routes/api/plugins/chatty/proxy-requests/+server.ts`
-- `src/lib/server/Config.ts` plugin registration
-- `docs/Available Plugins/Chatty.md` on the docs branch
+Every integration needs `docs/Available Plugins/<PluginName>.md` on the `docs` branch: banner,
+description, config (`plugins.<name>.url`), environment variables (skip if no auth), data
+points, example configuration. `metadata.yaml` controls ordering. Chatty is a minimal no-auth
+example of both code and docs.

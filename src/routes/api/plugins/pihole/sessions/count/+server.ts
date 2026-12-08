@@ -1,23 +1,9 @@
-import { formatInteger } from '$lib/common/Formatter';
-import { createWidgetEndpoint } from '$lib/server/StandardWidgetDataEndpoint';
-import type { FillDataWidgetValue } from '$lib/types/DataWidgetValueTypes';
-import { ValueState } from '$lib/types/valueState';
-import { PiholeClient } from '../../PiholeClient';
+import { formatInteger } from '#lib/format';
+import { createWidgetEndpoint } from '#lib/server/endpoints';
+import { pihole, widgetValue } from '../../PiholeClient';
 
-export const GET = createWidgetEndpoint(
-	'pihole/sessions/count',
-	async (): Promise<FillDataWidgetValue> => {
-		const piholeClient = new PiholeClient();
-		const sessionCount = await piholeClient.getPiholeSessionCount();
-		const piholeUrl = await piholeClient.getPiholeUrl();
-
-		return {
-			value: sessionCount,
-			classification: ValueState.Success,
-			displayValue: `${formatInteger(sessionCount)}`,
-			url: piholeUrl || undefined,
-			unit: '',
-			tooltip: `Number of active sessions: ${formatInteger(sessionCount)} at ${new Date().toLocaleString()}`
-		};
-	}
-);
+export const GET = createWidgetEndpoint(async () => {
+	const [count, url] = await Promise.all([pihole.getSessionCount(), pihole.getAdminUrl()]);
+	const display = formatInteger(count);
+	return { ...widgetValue(count, display, `Active API sessions: ${display}`), url };
+});
