@@ -197,6 +197,7 @@ an environment variable or on the settings page.
 | [Gotify](https://gotify.net)                           | `messages.count`, `messages.new`, `applications.count`, `clients.count`                                                        | `GOTIFY_CLIENT_TOKEN`       |
 | [Karakeep](https://karakeep.app)                       | `bookmarks.count`, `lists.count`, `tags.count`, `summary`                                                                      | `KARAKEEP_API_KEY`          |
 | [AirTrail](https://github.com/johanohly/AirTrail)      | `flights.count`, `distance`, `duration`, `summary`                                                                             | `AIRTRAIL_TOKEN`            |
+| SiteWatcher                                            | `uptime`, `monitors`                                                                                                           | – (public status page)      |
 | Chatty                                                 | `conversations`, `conversations.daily`, `models`, `providers`, `custom-mappings`, `proxy-requests`                             | –                           |
 
 Some data points take `datafilters`, for example `volume` for `disk` (`/,/mnt/data`),
@@ -206,6 +207,38 @@ Some data points take `datafilters`, for example `volume` for `disk` (`/,/mnt/da
 > [!NOTE]
 > Statty without an API key sees the monitors on your public status page. Give it a key with
 > the `status:read` scope to include private ones.
+
+### SiteWatcher
+
+Set `plugins.sitewatcher.url` to a public status-page URL, including its page path.
+No API key or owner token is needed. The server reads `<page>/data?days=1` with the
+shared 10-second request timeout; redirects are not followed.
+
+```yaml
+plugins:
+  sitewatcher:
+    url: https://monitoring.kurkov.dev/demo
+
+widgets:
+  - type: datawidget
+    subtype: fill
+    title: Successful HTTP samples (last day)
+    datasource: sitewatcher
+    datapoint: uptime
+  - type: datawidget
+    subtype: list
+    title: Current site states
+    datasource: sitewatcher
+    datapoint: monitors
+```
+
+`uptime` is the percentage of saved successful HTTP samples out of successful plus
+failed samples in the last day, not a wall-time SLA. Unknown samples are excluded;
+without successful or failed samples it shows `N/A`, even if unknown samples exist.
+`monitors` uses each site's `current_state`, not historical `latest_availability`:
+available and unavailable are green and red; paused, no recent data and unfamiliar
+states remain unknown. Both widgets link to the public page. A failed or malformed
+response produces a widget error rather than a healthy fallback.
 
 ## 🔧 Configuration
 
